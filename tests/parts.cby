@@ -1,0 +1,120 @@
+// CabLife's parts, without its window: days and times read as people
+// write them, when repeating events happen, what's on a day and in what
+// order, and two computers' events merged.
+use local ../src/events
+use local ../src/remind
+use dates
+
+int Fails = 0
+
+void check bool Ok, const str &What {
+	if Ok {
+		println "ok   " + What
+	} else {
+		println "FAIL " + What
+		Fails++
+	}
+}
+
+event made const str &Title, const str &Day, const str &Starts, const str &Repeats {
+	event E
+	E.Id = events.new_id
+	E.Title = Title.copy
+	E.Day = Day.copy
+	E.Starts = Starts.copy
+	E.Ends = Starts.length > 0 ? events.time_text(events.minutes(Starts) + 60) : ""
+	E.Repeats = Repeats.copy
+	E.Calendar = "Personal"
+	E.Changed = 100
+	return E
+}
+
+int main {
+	check events.read_time("4pm") == "16:00", "4pm: 16:00"
+	check events.read_time("4:30 pm") == "16:30", "4:30 pm: 16:30"
+	check events.read_time("9:05") == "09:05", "9:05"
+	check events.read_time("noon") == "12:00", "noon"
+	check events.read_time("whenever") == "", "not a time: nothing"
+	check events.read_day("2026-12-25") == "2026-12-25", "a day as it's kept"
+	check events.read_day("25/12/2026") == "2026-12-25", "25/12/2026"
+	check events.is_day(events.read_day("next tuesday")), "next tuesday: a day"
+	check events.shown_time("16:30", false) == "4:30pm" && events.shown_time("09:00", false) == "9am", "shown: 4:30pm, 9am"
+	check events.shown_time("16:30", true) == "16:30", "shown with a 24-hour clock"
+	check events.remind_words(10) == "10 minutes before" && events.remind_words(60) == "An hour before", "reminders in words"
+
+	list event All
+	All.add made("Lesson with Ada", "2026-12-01", "16:00", "weekly")
+	All.add made("Rent", "2026-01-31", "", "monthly")
+	All.add made("Birthday", "2000-03-05", "", "yearly")
+	All.add made("Coffee", "2026-12-23", "09:30", "")
+	All.add made("Practice", "2026-12-21", "07:00", "weekdays")
+	event Hols = made("Holiday", "2026-12-24", "", "")
+	Hols.Long = 3
+	All.add Hols
+	event Fort = made("Choir", "2026-12-02", "19:00", "fortnightly")
+	Fort.Until = "2026-12-31"
+	All.add Fort
+	list calendar Cals = {calendar{.Name = "Personal", .Color = "#89b4fa"}}
+
+	check events.happens_on(All[0], events.day("2026-12-22")), "weekly: a week on"
+	check !events.happens_on(All[0], events.day("2026-12-23")), "weekly: not the day after"
+	check !events.happens_on(All[0], events.day("2026-11-24")), "weekly: not before it began"
+	check events.happens_on(All[1], events.day("2026-02-28")), "monthly on the 31st: the 28th of February"
+	check events.happens_on(All[1], events.day("2026-04-30")), "and the 30th of April"
+	check events.happens_on(All[2], events.day("2026-03-05")), "yearly: years on"
+	check events.happens_on(All[4], events.day("2026-12-23")) && !events.happens_on(All[4], events.day("2026-12-26")), "weekdays: a Wednesday, not a Saturday"
+	check events.happens_on(All[5], events.day("2026-12-26")) && !events.happens_on(All[5], events.day("2026-12-27")), "three whole days: the third, not the fourth"
+	check events.happens_on(All[6], events.day("2026-12-30")) && !events.happens_on(All[6], events.day("2026-12-09")), "fortnightly"
+	check !events.happens_on(All[6], events.day("2027-01-13")), "until: not after"
+
+	list happening Day = events.on_day All, Cals, events.day("2026-12-23")
+	check Day.length == 2, "the 23rd: Coffee and Practice (" + Day.length.text + ")"
+	check All[Day[0].Event].Title == "Practice" && All[Day[1].Event].Title == "Coffee", "in order: 7am, then 9:30"
+	list happening Hol = events.on_day All, Cals, events.day("2026-12-25")
+	check Hol.length >= 1 && All[Hol[0].Event].Title == "Holiday", "a whole day's first"
+	Cals[0].Shown = false
+	check events.on_day(All, Cals, events.day("2026-12-23")).length == 0, "a calendar hidden: its events too"
+
+	// merging: theirs changed later wins; a new one comes; one removed stays removed
+	list event Theirs
+	event Changed = All[3].copy
+	Changed.Title = "Coffee with Sam"
+	Changed.Changed = 200
+	Theirs.add Changed
+	event Older = All[0].copy
+	Older.Title = "Old title"
+	Older.Changed = 50
+	Theirs.add Older
+	Theirs.add made("New", "2026-12-30", "10:00", "")
+	event Removed = All[2].copy
+	Removed.Gone = true
+	Removed.Changed = 300
+	Theirs.add Removed
+	check events.merge(All, Theirs), "merged: changed"
+	check All[3].Title == "Coffee with Sam", "theirs changed later: kept"
+	check All[0].Title == "Lesson with Ada", "ours changed later: kept"
+	check All.length == 8, "theirs new: added"
+	check All[2].Gone, "removed there: removed here"
+	check !events.merge(All, Theirs), "merged again: nothing new"
+	check events.text_of(All).contains("Coffee with Sam"), "kept as JSON"
+	// reminders: one due (it starts in 5 minutes, said 10 before), once
+	date_time Now = dates.now
+	int NowMin = (int)(Now.hour * 60 + Now.minute)
+	if NowMin < 1380 {
+		list event Soon
+		event Due = made("Lesson soon", events.today, events.time_text(NowMin + 5), "")
+		Due.Remind = 10
+		Soon.add Due
+		event Later = made("Lesson later", events.today, events.time_text(NowMin + 40), "")
+		Later.Remind = 10
+		Soon.add Later
+		list str Said
+		list str First = remind.now Soon, Said
+		check First.length == 1 && First[0].starts_with(Soon[0].Id), "a reminder due: said"
+		check remind.now(Soon, First).length == 0, "and not again"
+	} else {
+		println "ok   (reminders: not checked so near midnight)"
+	}
+	println Fails == 0 ? "parts: all passed" : "parts: " + Fails.text + " failed"
+	return Fails == 0 ? 0 : 1
+}

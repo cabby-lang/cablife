@@ -1,0 +1,123 @@
+// sync.cby -- CabLife's calendar, the same on each of your computers,
+// through Cabweb's sync server (cabweb-sync): the one sync for the suite.
+// Where Cabweb syncs, CabLife does too, with its server, account and sync
+// key (Cabweb's settings and the keyring's), so there's nothing more to set
+// up.
+//
+// The events (and those removed, for a while) are locked with the sync key
+// before they leave the computer (AES-256-GCM), so the server keeps only
+// what it can't read. The one changed last wins.
+
+use threads
+use networks
+use secrets
+use settings
+use json
+use local events
+
+// Cabweb's sync: its server's address ("" if it doesn't sync here)
+str sync.server {
+	return settings.get "cabweb", "sync_server", ""
+}
+
+object syncer : threads.worker {
+	str Server
+	str Token
+	str Key
+	list event Mine
+	// what came of it: everything merged, if it changed what's here
+	list event Merged
+	bool Changed
+	str Problem
+
+	// read before it's started, on the main thread: the token and key from
+	// the keyring (false if Cabweb doesn't sync here)
+	bool load {
+		Server = sync.server
+		if Server.length == 0 || !secrets.can_use_keyring {
+			return false
+		}
+		Token = secrets.from_keyring "cabweb", "sync token"
+		Key = secrets.from_keyring "cabweb", "sync key"
+		return Token.length > 0 && Key.length > 0
+	}
+
+	networks.request ask const str &Path {
+		networks.request R = networks.request_to Server + Path
+		R.set_header "Authorization", "Bearer " + Token
+		R.set_timeout 15
+		return R
+	}
+
+	list event read_events const str &Text {
+		list event All
+		if !json.can_read Text {
+			return All
+		}
+		json J = json.read Text
+		for i in J.length {
+			event E = events.from_json J[i]
+			if E.Id.length > 0 {
+				All.add E
+			}
+		}
+		return All
+	}
+
+	void work {
+		Problem = ""
+		Changed = false
+		Merged = Mine.copy
+		networks.request Get = ask "/v1/c/cablife"
+		int Status = Get.send
+		long Version = 0
+		str Theirs
+		if Status == 200 {
+			json Kept = Get.answer_json
+			Version = Kept["version"].long_or 0
+			Theirs = Kept["data"].str_or ""
+		} else if Status != 404 {
+			Problem = Status == 0 ? "CabLife couldn't reach " + Server : "The sync server said " + Status.text
+			return
+		}
+		for Try in 4 {
+			str TheirText = ""
+			if Theirs.length > 0 {
+				if !secrets.can_unlock_with_key(Theirs, Key) {
+					Problem = "The server's copy is locked with another sync key: join Cabweb's sync again"
+					return
+				}
+				TheirText = secrets.unlock_with_key Theirs, Key
+				list event TheirEvents = read_events TheirText
+				if events.merge Merged, TheirEvents {
+					Changed = true
+				}
+			}
+			str Now = events.text_of Merged
+			if Now == TheirText {
+				return
+			}
+			json Put = json.lookup
+			Put["version"] = Version
+			Put["data"] = secrets.lock_with_key Now, Key
+			networks.request Send = ask "/v1/c/cablife"
+			Send.set_method "PUT"
+			Send.set_json Put
+			int Said = Send.send
+			if Said == 200 {
+				return
+			} else if Said == 409 {
+				json Newer = Send.answer_json
+				Version = Newer["version"].long_or 0
+				Theirs = Newer["data"].str_or ""
+			} else if Said == 404 {
+				Problem = "The sync server is from before CabLife: update Cabweb there"
+				return
+			} else {
+				Problem = Said == 0 ? "CabLife couldn't reach " + Server : "The sync server said " + Said.text
+				return
+			}
+		}
+		Problem = "Other computers kept syncing at the same moment: it'll be tried again"
+	}
+}

@@ -1,3 +1,48 @@
 # CabLife
 
-Your calendar, in [Cabby](https://github.com/cabby-lang/cabby).
+Your calendar, in [Cabby](https://github.com/cabby-lang/cabby): a month, a week, or what's coming. Events have their times, or the whole day, and repeat as lessons and birthdays do. They're kept in calendars of their own colours, with a reminder as each comes up. Where Cabweb syncs, they're the same on each of your computers, through your own sync server. It's in the desktop's look: cards apart, in Cabpatch's Cabby style.
+
+```sh
+cablife              # the window
+cablife --remind     # no window: reminders only, for the desktop's autostart
+```
+
+## Using it
+
+| | |
+|---|---|
+| **a**, or the bar's box | add quickly: "Lesson with Ada tue 4pm", "Dentist 3 Jan 10:30", "Holiday 28 Dec" (no time: the whole day). The day and time are read as people write them: tomorrow, next friday, in 3 days, 25/12. |
+| **n**, New event, a double click on a day (or an hour, in the week) | an event's card: what, the day, when it starts and ends (or the whole day), how it repeats and until when, its reminder, its calendar, where, and notes. **Tab** goes from field to field, **Enter** saves, **Escape** leaves it. |
+| A click on an event | its card, to change or remove it (Remove asks once more) |
+| **m**, **w**, **g** | the month, the week, what's coming (the next 90 days) |
+| **Left**, **Right**, the wheel | the month (or week) before, the one after; in the week, the wheel scrolls the hours |
+| **t** | today |
+| The side | the little month (a dot under a day with something on), and the calendars: a click shows or hides one |
+| **Ctrl+S** | sync now |
+
+Repeats can be every day, every weekday, every week, every fortnight, every month (the 31st falls on a shorter month's last day), or every year, until a day or for ever. Reminders can be as it starts, or 5 minutes up to a day before. A whole day's reminder counts from 9am.
+
+The calendars are Personal, Teaching and Family to begin with. They're kept in `~/.config/cablife/settings` as `calendar NAME COLOUR yes` lines, so you can add your own, or rename and recolour these. The events are kept in `~/.local/share/cablife/events.json`.
+
+### Reminders with CabLife closed
+
+`cablife --remind` has no window. It says each reminder as a notification as it comes up, reading the events again each minute. To run it as you log in, add it to Cabpatch's autostart (`cabpatch.spawn_once "cablife --remind"` in config.cby, as cabbar is). The window says reminders too, and the two keep track together of what's been said, so none is said twice.
+
+### On each of your computers
+
+Where Cabweb syncs, CabLife does too, with the same server, account and sync key, so there's nothing more to set up. Events are locked with the sync key before they leave the computer, so the server keeps only what it can't read. It syncs as it starts, every five minutes, and a few seconds after a change; the one changed last wins. An event removed stays removed on your other computers. The server needs to be a `cabweb-sync` that knows CabLife (Cabweb's pull request that adds `cablife`).
+
+## Building it
+
+```sh
+make                # cablife
+make test           # its tests (tests/run.sh)
+sudo make install   # with a .desktop file (sudo make uninstall takes it out again)
+```
+
+## Still to come
+
+- calendars added and coloured in the window (for now, in its settings);
+- an event moved by dragging it;
+- importing a `.ics` (Google Calendar's export);
+- CabLife on the phone, with Cabby for Android.

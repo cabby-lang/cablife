@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=CabLife
+GenericName=Calendar
+Comment=Your calendar, in step on each of your computers
+Exec=cablife
+Icon=cablife
+Terminal=false
+Categories=Office;Calendar;
+StartupWMClass=cablife

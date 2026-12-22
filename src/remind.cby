@@ -1,0 +1,103 @@
+// remind.cby -- reminders: each event's said as a notification as it comes
+// up (its time less its reminder's minutes), once, by the window or by
+// cablife --remind (no window, for the desktop's autostart). What's been
+// said is kept (events' folder, "reminded"), so neither says one again.
+
+use dates
+use time
+use files
+use directories
+use desktop
+use local events
+
+// reminders said already: "ID DAY" lines (kept, so a restart doesn't say
+// them again)
+str remind.file {
+	return events.folder + "/reminded"
+}
+
+list str remind.said {
+	list str All
+	if files.exists remind.file {
+		for Line in files.lines remind.file {
+			All.add Line.copy
+		}
+	}
+	return All
+}
+
+void remind.keep const list str &All {
+	if !directories.exists(events.folder) {
+		directories.make events.folder
+	}
+	// (the last few hundred are enough)
+	long From = All.length > 400 ? All.length - 400 : 0
+	list str Kept
+	for i in From to All.length - 1 {
+		Kept.add All[i].copy
+	}
+	files.write remind.file, Kept.join("\n") + "\n"
+}
+
+// The reminders due now, said (a notification each): what was said, as
+// "ID DAY" for each. An event's reminder is due from its time less the
+// reminder's minutes until it's started (a whole-day event's time: 9am).
+list str remind.now const list event &All, const list str &Said {
+	list str Out
+	date_time Now = dates.now
+	int NowMin = (int)(Now.hour * 60 + Now.minute)
+	date Today = Now.date
+	for E in All {
+		if E.Remind < 0 || E.Gone {
+			continue
+		}
+		// today's, and tomorrow's (a reminder a day before)
+		for Ahead in 3 {
+			date D = Today + (long)Ahead
+			if !events.happens_on(E, D) {
+				continue
+			}
+			str Key = E.Id + " " + events.day_text(D)
+			bool Done = false
+			for S in Said {
+				if S == Key {
+					Done = true
+				}
+			}
+			if Done {
+				continue
+			}
+			int Starts = E.Starts.length > 0 ? events.minutes(E.Starts) : 9 * 60
+			int Until = Starts + 1440 * (int)Ahead - NowMin
+			if Until <= E.Remind && Until >= -10 {
+				str When = E.Starts.length > 0 ? events.shown_time(E.Starts, false) : "All day"
+				if Ahead == 1 {
+					When = "Tomorrow, " + When
+				} else if Ahead == 2 {
+					When = D.format("dddd") + ", " + When
+				}
+				desktop.notify E.Title, When + (E.Place.length > 0 ? " · " + E.Place : "")
+				Out.add Key.copy
+			}
+		}
+	}
+	return Out
+}
+
+// cablife --remind: reminders, with no window (for the desktop's
+// autostart): the events read again each minute, as CabLife changes them
+void remind.only {
+	while true {
+		list str Said = remind.said
+		list event All = events.load
+		list str New = remind.now All, Said
+		for S in New {
+			Said.add S.copy
+		}
+		if New.length > 0 {
+			remind.keep Said
+		}
+		time.sleep time.seconds(30)
+	}
+}
+

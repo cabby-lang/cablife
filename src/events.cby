@@ -1,0 +1,405 @@
+// events.cby -- what CabLife keeps: events, each with its day, its times
+// (or the whole day), how it repeats, its calendar and its reminder; kept
+// in ~/.local/share/cablife/events.json. An event removed is kept as
+// removed for a while (Gone), so syncing doesn't bring it back from
+// another computer; one changed last wins.
+
+use dates
+use time
+use json
+use files
+use directories
+use shell
+use secrets
+
+struct event {
+	str Id           // its own, the same on every computer
+	str Title
+	str Day          // the day it is (its first, if it repeats): "2026-12-23"
+	str Starts       // "16:00" ("" for the whole day)
+	str Ends         // "17:00"
+	int Long = 1     // a whole-day event's days: 1, or more (a holiday)
+	str Repeats      // "", "daily", "weekdays", "weekly", "fortnightly", "monthly", "yearly"
+	str Until        // the last day it repeats ("": for ever)
+	str Calendar     // its calendar's name ("Personal")
+	int Remind = -1  // minutes before it starts that it's said (-1: it isn't)
+	str Place
+	str Notes
+	long Changed     // when it was last changed: seconds since 1970
+	bool Gone        // removed (kept so syncing knows)
+}
+
+// one time an event happens: the event (its place in the list), and the day
+struct happening {
+	int Event
+	str Day
+}
+
+// a calendar: its name and its color, and whether its events are shown
+struct calendar {
+	str Name
+	str Color
+	bool Shown = true
+}
+
+long events.now_seconds {
+	return (long)time.now / 1000000000
+}
+
+str events.folder {
+	str Data = shell.has("XDG_DATA_HOME") ? shell.get("XDG_DATA_HOME") : directories.home + "/.local/share"
+	return Data + "/cablife"
+}
+
+str events.file {
+	return events.folder + "/events.json"
+}
+
+str events.new_id {
+	return secrets.random_text 20
+}
+
+json events.to_json const event &E {
+	json J = json.lookup
+	J["id"] = E.Id.copy
+	J["title"] = E.Title.copy
+	J["day"] = E.Day.copy
+	J["starts"] = E.Starts.copy
+	J["ends"] = E.Ends.copy
+	J["long"] = (long)E.Long
+	J["repeats"] = E.Repeats.copy
+	J["until"] = E.Until.copy
+	J["calendar"] = E.Calendar.copy
+	J["remind"] = (long)E.Remind
+	J["place"] = E.Place.copy
+	J["notes"] = E.Notes.copy
+	J["changed"] = E.Changed
+	J["gone"] = E.Gone
+	return J
+}
+
+event events.from_json const json &J {
+	event E
+	E.Id = J["id"].str_or ""
+	E.Title = J["title"].str_or ""
+	E.Day = J["day"].str_or ""
+	E.Starts = J["starts"].str_or ""
+	E.Ends = J["ends"].str_or ""
+	E.Long = (int)J["long"].long_or(1)
+	E.Repeats = J["repeats"].str_or ""
+	E.Until = J["until"].str_or ""
+	E.Calendar = J["calendar"].str_or "Personal"
+	E.Remind = (int)J["remind"].long_or(-1)
+	E.Place = J["place"].str_or ""
+	E.Notes = J["notes"].str_or ""
+	E.Changed = J["changed"].long_or 0
+	E.Gone = J["gone"].bool_or false
+	return E
+}
+
+list event events.load {
+	list event All
+	str F = events.file
+	if !files.exists F {
+		return All
+	}
+	str Text = files.read F
+	if !json.can_read Text {
+		return All
+	}
+	json J = json.read Text
+	for i in J.length {
+		event E = events.from_json J[i]
+		if E.Id.length > 0 && events.is_day(E.Day) {
+			All.add E
+		}
+	}
+	return All
+}
+
+str events.text_of const list event &All {
+	json J = json.list
+	// (those removed more than 90 days ago: let go of)
+	long Old = events.now_seconds - 90 * 86400
+	for E in All {
+		if !E.Gone || E.Changed > Old {
+			J.add events.to_json(E)
+		}
+	}
+	return J.text
+}
+
+void events.save const list event &All {
+	if !directories.exists(events.folder) {
+		directories.make events.folder
+	}
+	str F = events.file
+	files.write F + ".part", events.text_of(All)
+	files.rename F + ".part", F
+}
+
+// ---- days and times, as text
+
+bool events.is_day const str &Text {
+	return dates.can_read Text.copy, "yyyy-mm-dd"
+}
+
+date events.day const str &Text {
+	return dates.read Text.copy, "yyyy-mm-dd"
+}
+
+str events.day_text date D {
+	return D.format "yyyy-mm-dd"
+}
+
+str events.today {
+	return events.day_text dates.today
+}
+
+// minutes from midnight: "16:30" is 990 (-1 if it isn't a time)
+int events.minutes const str &Time {
+	if !dates.can_read(Time.copy, "hh:mm") {
+		return -1
+	}
+	time_of_day T = dates.read_time Time.copy, "hh:mm"
+	return (int)(T.hour * 60 + T.minute)
+}
+
+str events.time_text int Minutes {
+	int M = Minutes < 0 ? 0 : (Minutes > 1439 ? 1439 : Minutes)
+	str H = (M / 60).text
+	str Mi = (M % 60).text
+	return (H.length < 2 ? "0" + H : H) + ":" + (Mi.length < 2 ? "0" + Mi : Mi)
+}
+
+// a time as it's shown: "4pm", "4:30pm" (or "16:30", with a 24-hour clock)
+str events.shown_time const str &Time, bool Clock24 {
+	int M = events.minutes Time
+	if M < 0 {
+		return ""
+	}
+	if Clock24 {
+		return Time.copy
+	}
+	int H = M / 60
+	int Mi = M % 60
+	str Half = H < 12 ? "am" : "pm"
+	int H12 = H % 12 == 0 ? 12 : H % 12
+	if Mi == 0 {
+		return H12.text + Half
+	}
+	str MiT = Mi.text
+	return H12.text + ":" + (MiT.length < 2 ? "0" + MiT : MiT) + Half
+}
+
+// a time typed as people do: "4pm", "4:30 pm", "16:30", "noon" ("" if it
+// can't be read)
+str events.read_time const str &Typed {
+	str T = Typed.trim
+	if T.length == 0 {
+		return ""
+	}
+	if dates.can_read T.copy, "hh:mm" {
+		return events.time_text events.minutes(T)
+	}
+	if dates.can_read T.copy, "h:mm" {
+		time_of_day Tm = dates.read_time T.copy, "h:mm"
+		return events.time_text((int)(Tm.hour * 60 + Tm.minute))
+	}
+	str Loose = "today " + T
+	if !dates.can_read_loosely(Loose) {
+		return ""
+	}
+	date_time Dt = dates.read_date_time_loosely Loose
+	return events.time_text((int)(Dt.hour * 60 + Dt.minute))
+}
+
+// a day as it's shown: "Wed 23 Dec 2026"
+str events.shown_day const str &Day {
+	if !events.is_day(Day) {
+		return Day.copy
+	}
+	return events.day(Day).format "ddd d mmm yyyy"
+}
+
+// a day typed as people do: "tomorrow", "next tue", "25 Dec", "25/12/2026"
+// ("" if it can't be read)
+str events.read_day const str &Typed {
+	str T = Typed.trim
+	if T.length == 0 {
+		return ""
+	}
+	if events.is_day T {
+		return T.copy
+	}
+	// (as CabLife shows a day: "Wed 23 Dec 2026")
+	if dates.can_read T.copy, "ddd d mmm yyyy" {
+		return events.day_text dates.read(T.copy, "ddd d mmm yyyy")
+	}
+	if !dates.can_read_loosely(T) {
+		return ""
+	}
+	return events.day_text dates.read_loosely(T)
+}
+
+// ---- when it happens
+
+// whether an event happens on a day (a whole-day one of several days: on
+// each of them)
+bool events.happens_on const event &E, date D {
+	if E.Gone || !events.is_day(E.Day) {
+		return false
+	}
+	date First = events.day E.Day
+	int Span = E.Long > 1 && E.Starts.length == 0 ? E.Long : 1
+	if D < First {
+		return false
+	}
+	if E.Until.length > 0 && events.is_day(E.Until) && D > events.day(E.Until) + (Span - 1) {
+		return false
+	}
+	// (the start of the time it's on, that day or a few before)
+	for Back in Span {
+		date S = D - (long)Back
+		if S < First {
+			break
+		}
+		if E.Until.length > 0 && events.is_day(E.Until) && S > events.day(E.Until) {
+			continue
+		}
+		if events.starts_on E, First, S {
+			return true
+		}
+	}
+	return false
+}
+
+// whether an event (starting First) begins on day S
+bool events.starts_on const event &E, date First, date S {
+	long Since = S - First
+	if E.Repeats.length == 0 {
+		return Since == 0
+	}
+	if E.Repeats == "daily" {
+		return true
+	}
+	if E.Repeats == "weekdays" {
+		return S.weekday != SATURDAY && S.weekday != SUNDAY
+	}
+	if E.Repeats == "weekly" {
+		return Since % 7 == 0
+	}
+	if E.Repeats == "fortnightly" {
+		return Since % 14 == 0
+	}
+	if E.Repeats == "monthly" {
+		// (the same day of the month; the 31st: the last day of a shorter month)
+		long Want = First.day
+		long Last = S.days_in_month
+		return S.day == (Want > Last ? Last : Want)
+	}
+	if E.Repeats == "yearly" {
+		if S.month_number != First.month_number {
+			return false
+		}
+		long Want = First.day
+		long Last = S.days_in_month
+		return S.day == (Want > Last ? Last : Want)
+	}
+	return Since == 0
+}
+
+// what happens on a day, in order: whole-day ones first, then by when they
+// start
+list happening events.on_day const list event &All, const list calendar &Calendars, date D {
+	list happening Out
+	for i in All.length {
+		if events.happens_on(All[i], D) && events.shown(All[i], Calendars) {
+			Out.add happening{.Event = (int)i, .Day = events.day_text(D)}
+		}
+	}
+	// (in order: a few, so a simple sort)
+	for a in Out.length {
+		for b in Out.length - 1 - a {
+			int X = events.order_of All[Out[b].Event]
+			int Y = events.order_of All[Out[b + 1].Event]
+			if X > Y {
+				happening T = Out[b].copy
+				Out[b] = Out[b + 1].copy
+				Out[b + 1] = T
+			}
+		}
+	}
+	return Out
+}
+
+int events.order_of const event &E {
+	return E.Starts.length == 0 ? -1 : events.minutes(E.Starts)
+}
+
+bool events.shown const event &E, const list calendar &Calendars {
+	for C in Calendars {
+		if C.Name == E.Calendar {
+			return C.Shown
+		}
+	}
+	return true
+}
+
+// how it repeats, in words
+str events.repeat_words const str &Repeats {
+	if Repeats == "daily" {
+		return "Every day"
+	} else if Repeats == "weekdays" {
+		return "Every weekday"
+	} else if Repeats == "weekly" {
+		return "Every week"
+	} else if Repeats == "fortnightly" {
+		return "Every fortnight"
+	} else if Repeats == "monthly" {
+		return "Every month"
+	} else if Repeats == "yearly" {
+		return "Every year"
+	}
+	return "Doesn't repeat"
+}
+
+str events.remind_words int Minutes {
+	if Minutes < 0 {
+		return "No reminder"
+	} else if Minutes == 0 {
+		return "As it starts"
+	} else if Minutes < 60 {
+		return Minutes.text + " minutes before"
+	} else if Minutes == 60 {
+		return "An hour before"
+	} else if Minutes < 1440 {
+		return (Minutes / 60).text + " hours before"
+	} else if Minutes == 1440 {
+		return "A day before"
+	}
+	return (Minutes / 1440).text + " days before"
+}
+
+// ---- merging another computer's (syncing): the one changed last wins
+
+// Theirs merged into Mine: true if Mine changed
+bool events.merge list event &Mine, const list event &Theirs {
+	bool Changed = false
+	for T in Theirs {
+		int At = -1
+		for i in Mine.length {
+			if Mine[i].Id == T.Id {
+				At = (int)i
+			}
+		}
+		if At < 0 {
+			Mine.add T.copy
+			Changed = true
+		} else if T.Changed > Mine[At].Changed {
+			Mine[At] = T.copy
+			Changed = true
+		}
+	}
+	return Changed
+}

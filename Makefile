@@ -1,0 +1,40 @@
+# CabLife: your calendar, in Cabby.
+#
+#   make            cablife, compiled
+#   make check      type- and ownership-check it, and its style
+#   make test       its tests (tests/run.sh): its parts, and its window run
+#                   by a script with no screen
+#   make install    into $(PREFIX)/bin, with a .desktop file
+#   make uninstall  takes them out again
+#
+# Needs Cabby 1.110.0 or newer. It syncs through Cabweb's sync server
+# (cabweb-sync, from Cabweb's pull request that adds cablife), where Cabweb
+# syncs.
+
+CABBY   ?= cabby
+PREFIX  ?= /usr/local
+SOURCES := $(wildcard src/*.cby)
+
+all: cablife
+
+cablife: $(SOURCES)
+	$(CABBY) -c src/cablife.cby -o $@
+
+check:
+	$(CABBY) --check src/cablife.cby
+	$(CABBY) --style src/cablife.cby
+
+test: cablife
+	tests/run.sh ./cablife
+
+install: cablife
+	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/share/applications $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps
+	install -m 755 cablife $(DESTDIR)$(PREFIX)/bin/cablife
+	install -m 644 cablife.desktop $(DESTDIR)$(PREFIX)/share/applications/cablife.desktop
+	install -m 644 data/cablife.svg $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/cablife.svg
+
+uninstall:
+	rm -f $(DESTDIR)$(PREFIX)/bin/cablife $(DESTDIR)$(PREFIX)/share/applications/cablife.desktop \
+		$(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/cablife.svg
+
+.PHONY: all check test install uninstall
