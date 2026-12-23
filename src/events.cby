@@ -25,8 +25,20 @@ struct event {
 	int Remind = -1  // minutes before it starts that it's said (-1: it isn't)
 	str Place
 	str Notes
+	str Kind         // "": an event; "day": a special day (a birthday, an anniversary): red, the whole day, in nobody's way
+	str Person       // whose it is (a person's id): their color, in a household
+	bool Private     // kept to its person's own account, not the household's
 	long Changed     // when it was last changed: seconds since 1970
 	bool Gone        // removed (kept so syncing knows)
+}
+
+// a person: you, and those in your household (their calendars on the same
+// sync server), each with a color of their own
+struct person {
+	str Id
+	str Name
+	str Color
+	long Changed
 }
 
 // one time an event happens: the event (its place in the list), and the day
@@ -73,6 +85,9 @@ json events.to_json const event &E {
 	J["remind"] = (long)E.Remind
 	J["place"] = E.Place.copy
 	J["notes"] = E.Notes.copy
+	J["kind"] = E.Kind.copy
+	J["person"] = E.Person.copy
+	J["private"] = E.Private
 	J["changed"] = E.Changed
 	J["gone"] = E.Gone
 	return J
@@ -92,6 +107,9 @@ event events.from_json const json &J {
 	E.Remind = (int)J["remind"].long_or(-1)
 	E.Place = J["place"].str_or ""
 	E.Notes = J["notes"].str_or ""
+	E.Kind = J["kind"].str_or ""
+	E.Person = J["person"].str_or ""
+	E.Private = J["private"].bool_or false
 	E.Changed = J["changed"].long_or 0
 	E.Gone = J["gone"].bool_or false
 	return E
@@ -402,4 +420,86 @@ bool events.merge list event &Mine, const list event &Theirs {
 		}
 	}
 	return Changed
+}
+
+// ---- people
+
+str events.people_file {
+	return events.folder + "/people.json"
+}
+
+json events.person_json const person &P {
+	json J = json.lookup
+	J["id"] = P.Id.copy
+	J["name"] = P.Name.copy
+	J["color"] = P.Color.copy
+	J["changed"] = P.Changed
+	return J
+}
+
+person events.person_from const json &J {
+	person P = {.Id = J["id"].str_or(""), .Name = J["name"].str_or(""), .Color = J["color"].str_or("#89b4fa"), .Changed = J["changed"].long_or(0)}
+	return P
+}
+
+json events.people_json const list person &All {
+	json J = json.list
+	for P in All {
+		J.add events.person_json(P)
+	}
+	return J
+}
+
+list person events.people_from const json &J {
+	list person All
+	for i in J.length {
+		person P = events.person_from J[i]
+		if P.Id.length > 0 {
+			All.add P
+		}
+	}
+	return All
+}
+
+list person events.load_people {
+	list person All
+	str F = events.people_file
+	if files.exists(F) && json.can_read(files.read(F)) {
+		All = events.people_from json.read(files.read(F))
+	}
+	return All
+}
+
+void events.save_people const list person &All {
+	if !directories.exists(events.folder) {
+		directories.make events.folder
+	}
+	files.write events.people_file, events.people_json(All).text
+}
+
+// Theirs merged into Mine (the one changed last wins): true if Mine changed
+bool events.merge_people list person &Mine, const list person &Theirs {
+	bool Changed = false
+	for T in Theirs {
+		int At = -1
+		for i in Mine.length {
+			if Mine[i].Id == T.Id {
+				At = (int)i
+			}
+		}
+		if At < 0 {
+			Mine.add T.copy
+			Changed = true
+		} else if T.Changed > Mine[At].Changed {
+			Mine[At] = T.copy
+			Changed = true
+		}
+	}
+	return Changed
+}
+
+// the colors a person can have (not red: it's the special days' and holidays')
+list str events.person_colors {
+	list str All = {"#89b4fa", "#a6e3a1", "#fab387", "#cba6f7", "#f9e2af", "#94e2d5", "#f5c2e7", "#74c7ec"}
+	return All
 }

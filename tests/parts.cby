@@ -3,6 +3,7 @@
 // order, and two computers' events merged.
 use local ../src/events
 use local ../src/remind
+use local ../src/holidays
 use dates
 
 int Fails = 0
@@ -27,6 +28,15 @@ event made const str &Title, const str &Day, const str &Starts, const str &Repea
 	E.Calendar = "Personal"
 	E.Changed = 100
 	return E
+}
+
+bool has_holiday const list holiday &All, const str &Day, const str &Name, bool Off {
+	for H in All {
+		if H.Day == Day && H.Name == Name && H.Off == Off {
+			return true
+		}
+	}
+	return false
 }
 
 int main {
@@ -115,6 +125,18 @@ int main {
 	} else {
 		println "ok   (reminders: not checked so near midnight)"
 	}
+	// holidays: New South Wales's (Easter's moving days, those that move to
+	// a Monday, Christmas and Boxing Day on a weekend), and marked days
+	list holiday Y26 = holidays.in_year 2026, "AU-NSW"
+	check has_holiday(Y26, "2026-04-03", "Good Friday", true), "holidays: Good Friday 2026 (Easter's)"
+	check has_holiday(Y26, "2026-04-06", "Easter Monday", true), "Easter Monday"
+	check has_holiday(Y26, "2026-06-08", "King's Birthday", true), "the King's Birthday: June's second Monday"
+	check has_holiday(Y26, "2026-10-05", "Labour Day", true), "Labour Day: October's first Monday"
+	check has_holiday(Y26, "2026-12-28", "Boxing Day (the day off)", true), "Boxing Day on a Saturday: the Monday off"
+	check has_holiday(Y26, "2026-12-24", "Christmas Eve", false), "Christmas Eve: marked, not a day off"
+	list holiday Y27 = holidays.in_year 2027, "AU-NSW"
+	check has_holiday(Y27, "2027-12-27", "Christmas Day (the day off)", true) && has_holiday(Y27, "2027-12-28", "Boxing Day (the day off)", true), "2027: Christmas and Boxing Day on a weekend, Monday and Tuesday off"
+	check holidays.in_year(2026, "none").length == 0, "no holidays, if none are wanted"
 	println Fails == 0 ? "parts: all passed" : "parts: " + Fails.text + " failed"
 	return Fails == 0 ? 0 : 1
 }

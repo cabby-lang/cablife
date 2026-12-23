@@ -4,14 +4,22 @@
 // key (Cabweb's settings and the keyring's), so there's nothing more to set
 // up.
 //
-// The events (and those removed, for a while) are locked with the sync key
-// before they leave the computer (AES-256-GCM), so the server keeps only
-// what it can't read. The one changed last wins.
+// A household (your family's calendar): each person's own account, on the
+// same server, sharing a calendar. One makes it and gives an invitation (a
+// code); another joins with it. What's shared (its people, and the events
+// that aren't private) is kept as the household's, locked with a key of
+// its own; what's private stays in its person's own account. The key
+// reaches a new member inside the invitation, locked with its code, so the
+// server never sees the key or the code.
+//
+// Everything's locked (AES-256-GCM) before it leaves the computer, so the
+// server keeps only what it can't read. The one changed last wins.
 
 use threads
 use networks
 use secrets
 use settings
+use hashes
 use json
 use local events
 
@@ -20,13 +28,52 @@ str sync.server {
 	return settings.get "cabweb", "sync_server", ""
 }
 
+// an invitation's code, as it's shown: "K7QM-4XPA-9TRD" (letters and digits
+// that can't be mistaken for each other)
+str sync.new_code {
+	str Letters = "ACDEFGHJKMNPQRTUVWXY3479"
+	str Code = ""
+	for i in 12 {
+		if i > 0 && i % 4 == 0 {
+			Code += "-"
+		}
+		long At = secrets.random_number 0, Letters.length - 1
+		Code += Letters[At to At]
+	}
+	return Code
+}
+
+// a code as it was typed: its letters, big, without the dashes or spaces
+str sync.plain_code const str &Typed {
+	str Out = ""
+	str Up = Typed.upper
+	for i in Up.length {
+		char Ch = Up[i]
+		if (Ch >= 'A' && Ch <= 'Z') || (Ch >= '0' && Ch <= '9') {
+			Out += Up[i to i]
+		}
+	}
+	return Out
+}
+
+// what the server's told of an invitation: a hash of its code, not the code
+str sync.lookup_of const str &Code {
+	return "cablife-" + hashes.sha256("cablife invitation " + sync.plain_code(Code))
+}
+
 object syncer : threads.worker {
+	str Task = "sync"     // "sync", "invite" (an invitation made), "join" (one taken), "leave"
 	str Server
 	str Token
 	str Key
+	str Household         // its id ("" if there's none)
+	str HouseKey
+	str Code              // the invitation's code: made (invite) or typed (join)
 	list event Mine
+	list person People
 	// what came of it: everything merged, if it changed what's here
 	list event Merged
+	list person MergedPeople
 	bool Changed
 	str Problem
 
@@ -39,6 +86,11 @@ object syncer : threads.worker {
 		}
 		Token = secrets.from_keyring "cabweb", "sync token"
 		Key = secrets.from_keyring "cabweb", "sync key"
+		Household = settings.get "cablife", "household", ""
+		HouseKey = Household.length > 0 ? secrets.from_keyring("cablife", "household key") : ""
+		if HouseKey.length == 0 {
+			Household = ""
+		}
 		return Token.length > 0 && Key.length > 0
 	}
 
@@ -49,12 +101,8 @@ object syncer : threads.worker {
 		return R
 	}
 
-	list event read_events const str &Text {
+	list event read_events const json &J {
 		list event All
-		if !json.can_read Text {
-			return All
-		}
-		json J = json.read Text
 		for i in J.length {
 			event E = events.from_json J[i]
 			if E.Id.length > 0 {
@@ -68,7 +116,108 @@ object syncer : threads.worker {
 		Problem = ""
 		Changed = false
 		Merged = Mine.copy
-		networks.request Get = ask "/v1/c/cablife"
+		MergedPeople = People.copy
+		if Task == "invite" {
+			invite
+		} else if Task == "join" {
+			join
+		} else if Task == "leave" {
+			leave
+		}
+		if Problem.length > 0 {
+			return
+		}
+		if Household.length > 0 {
+			// the household's: its people, and what isn't private; then
+			// one's own: what is (everything, with no household)
+			str With = HouseKey.copy
+			keep "/v1/h/" + Household + "/cablife", With, true
+			if Problem.length > 0 {
+				return
+			}
+		}
+		str Own = Key.copy
+		keep "/v1/c/cablife", Own, false
+	}
+
+	// a household made (if there isn't one), and an invitation to it
+	void invite {
+		if Household.length == 0 {
+			networks.request Make = ask "/v1/households"
+			Make.set_method "POST"
+			int Said = Make.send
+			if Said != 200 {
+				Problem = Said == 404 ? "The sync server is from before households: update Cabweb there" : said_problem(Said)
+				return
+			}
+			Household = Make.answer_json["id"].str_or ""
+			HouseKey = secrets.make_key
+			Changed = true
+		}
+		Code = sync.new_code
+		json Put = json.lookup
+		Put["wrapped"] = secrets.lock HouseKey, sync.plain_code(Code)
+		networks.request Send = ask "/v1/households/" + Household + "/invites/" + sync.lookup_of(Code)
+		Send.set_method "PUT"
+		Send.set_json Put
+		int Said = Send.send
+		if Said != 200 {
+			Problem = said_problem Said
+			Code = ""
+		}
+	}
+
+	// an invitation taken: the household's id and key
+	void join {
+		networks.request Take = ask "/v1/join/" + sync.lookup_of(Code)
+		Take.set_method "POST"
+		int Said = Take.send
+		if Said == 404 {
+			Problem = "That code isn't one (or it's been used): ask for another"
+			return
+		} else if Said == 410 {
+			Problem = "That code's run out: ask for another"
+			return
+		} else if Said != 200 {
+			Problem = said_problem Said
+			return
+		}
+		json Got = Take.answer_json
+		str Wrapped = Got["wrapped"].str_or ""
+		if !secrets.can_unlock(Wrapped, sync.plain_code(Code)) {
+			Problem = "That code doesn't open the household's key"
+			return
+		}
+		Household = Got["id"].str_or ""
+		HouseKey = secrets.unlock Wrapped, sync.plain_code(Code)
+		Changed = true
+	}
+
+	// the household left: what was shared stays here, kept as one's own
+	void leave {
+		if Household.length == 0 {
+			return
+		}
+		networks.request Go = ask "/v1/households/" + Household + "/me"
+		Go.set_method "DELETE"
+		int Said = Go.send
+		if Said != 200 && Said != 404 {
+			Problem = said_problem Said
+			return
+		}
+		Household = ""
+		HouseKey = ""
+		Changed = true
+	}
+
+	str said_problem int Status {
+		return Status == 0 ? "CabLife couldn't reach " + Server : "The sync server said " + Status.text
+	}
+
+	// one blob kept in step: the household's (its people, and the events
+	// that aren't private) or one's own
+	void keep const str &Path, const str &With, bool Shared {
+		networks.request Get = ask Path
 		int Status = Get.send
 		long Version = 0
 		str Theirs
@@ -77,30 +226,37 @@ object syncer : threads.worker {
 			Version = Kept["version"].long_or 0
 			Theirs = Kept["data"].str_or ""
 		} else if Status != 404 {
-			Problem = Status == 0 ? "CabLife couldn't reach " + Server : "The sync server said " + Status.text
+			Problem = said_problem Status
 			return
 		}
 		for Try in 4 {
 			str TheirText = ""
 			if Theirs.length > 0 {
-				if !secrets.can_unlock_with_key(Theirs, Key) {
-					Problem = "The server's copy is locked with another sync key: join Cabweb's sync again"
+				if !secrets.can_unlock_with_key(Theirs, With) {
+					Problem = Shared ? "The household's copy is locked with another key: join it again" : "The server's copy is locked with another sync key: join Cabweb's sync again"
 					return
 				}
-				TheirText = secrets.unlock_with_key Theirs, Key
-				list event TheirEvents = read_events TheirText
-				if events.merge Merged, TheirEvents {
-					Changed = true
+				TheirText = secrets.unlock_with_key Theirs, With
+				if json.can_read TheirText {
+					json J = json.read TheirText
+					// (one's own: a list of events; a household's: its people too)
+					if Shared && events.merge_people(MergedPeople, events.people_from(J["people"])) {
+						Changed = true
+					}
+					list event Got = Shared ? read_events(J["events"]) : read_events(J)
+					if events.merge Merged, Got {
+						Changed = true
+					}
 				}
 			}
-			str Now = events.text_of Merged
+			str Now = text_of Shared
 			if Now == TheirText {
 				return
 			}
 			json Put = json.lookup
 			Put["version"] = Version
-			Put["data"] = secrets.lock_with_key Now, Key
-			networks.request Send = ask "/v1/c/cablife"
+			Put["data"] = secrets.lock_with_key Now, With
+			networks.request Send = ask Path
 			Send.set_method "PUT"
 			Send.set_json Put
 			int Said = Send.send
@@ -114,10 +270,28 @@ object syncer : threads.worker {
 				Problem = "The sync server is from before CabLife: update Cabweb there"
 				return
 			} else {
-				Problem = Said == 0 ? "CabLife couldn't reach " + Server : "The sync server said " + Said.text
+				Problem = said_problem Said
 				return
 			}
 		}
 		Problem = "Other computers kept syncing at the same moment: it'll be tried again"
+	}
+
+	// what's kept: the household's (its people, and the events that aren't
+	// private), or one's own (with a household, only what's private)
+	str text_of bool Shared {
+		list event Those
+		for E in Merged {
+			if Household.length == 0 || E.Private != Shared {
+				Those.add E.copy
+			}
+		}
+		if !Shared {
+			return events.text_of Those
+		}
+		json J = json.lookup
+		J["people"] = events.people_json MergedPeople
+		J["events"] = json.read events.text_of(Those)
+		return J.text
 	}
 }

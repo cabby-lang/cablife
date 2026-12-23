@@ -12,17 +12,28 @@ cablife --remind     # no window: reminders only, for the desktop's autostart
 | | |
 |---|---|
 | **a**, or the bar's box | add quickly: "Lesson with Ada tue 4pm", "Dentist 3 Jan 10:30", "Holiday 28 Dec" (no time: the whole day). The day and time are read as people write them: tomorrow, next friday, in 3 days, 25/12. |
-| **n**, New event, a double click on a day (or an hour, in the week) | an event's card: what, the day, when it starts and ends (or the whole day), how it repeats and until when, its reminder, its calendar, where, and notes. **Tab** goes from field to field, **Enter** saves, **Escape** leaves it. |
+| **n**, New event, a double click on a day (or an hour, in the week) | an event's card: what, the day, when it starts and ends (or **All day**, the switch beside the day), what it is (an event, or a special day), how it repeats and until when, its reminder, whose it is (in a household), its calendar, where, and notes. What it is, Repeats, Reminder and Whose are menus that pop up. **Tab** goes from field to field, **Enter** saves, **Escape** leaves it. |
 | A click on an event | its card, to change or remove it (Remove asks once more) |
 | **m**, **w**, **g** | the month, the week, what's coming (the next 90 days) |
 | **Left**, **Right**, the wheel | the month (or week) before, the one after; in the week, the wheel scrolls the hours |
 | **t** | today |
-| The side | the little month (a dot under a day with something on), and the calendars: a click shows or hides one |
+| The side | the little month (a dot under a day with something on), the calendars and the people (a click shows or hides one's), and the holidays shown (a click chooses where's) |
+| ☰ (on a phone) | People…, the holidays shown, a new special day, sync now; the views are a menu too |
 | **Ctrl+S** | sync now |
 
 Repeats can be every day, every weekday, every week, every fortnight, every month (the 31st falls on a shorter month's last day), or every year, until a day or for ever. Reminders can be as it starts, or 5 minutes up to a day before. A whole day's reminder counts from 9am.
 
 The calendars are Personal, Teaching and Family to begin with. They're kept in `~/.config/cablife/settings` as `calendar NAME COLOUR yes` lines, so you can add your own, or rename and recolour these. The events are kept in `~/.local/share/cablife/events.json`.
+
+### Special days and holidays
+
+A **special day** (a birthday, an anniversary) is the whole day, every year to begin with, and red: it's in nobody's way, as an event with a time is. The holidays are New South Wales's to begin with (and Australia's), the days off in red, with Easter's, those on a Monday, and Christmas and Boxing Day on a weekend worked out each year; Christmas Eve, New Year's Eve, Mother's and Father's Day and Valentine's Day are marked, not days off. The side (or ☰ on a phone) chooses where's, or none. Kept as `holidays AU-NSW` in its settings.
+
+### People, and a household
+
+Each event is someone's: yours to begin with, by your first name, in a colour of your own (People, at the side or in ☰, changes them). With a household, everyone's events are in one calendar, each in their colour, and each can be shown or hidden.
+
+People, **Invite someone** makes a household (if there isn't one) and a code, like `K7QM-4XPA-9TRD`, which works once, for two days. On their computer or phone, they type it into People, **Or join theirs**, and **Join**. Each person syncs with their own account on the same sync server (Cabweb's), so it's the server's owner's to make the accounts (`cabweb-sync new-account`). The household's events are locked with a key of its own, which the invitation carries locked with the code: the server never sees the code or the key, so it can't read them. An event can be **only theirs** (the switch on its card), kept in their own account's calendar, not the household's. **Leave the household** keeps what's here, as your own.
 
 ### Reminders with CabLife closed
 
@@ -30,13 +41,13 @@ The calendars are Personal, Teaching and Family to begin with. They're kept in `
 
 ### On each of your computers
 
-Where Cabweb syncs, CabLife does too, with the same server, account and sync key, so there's nothing more to set up. Events are locked with the sync key before they leave the computer, so the server keeps only what it can't read. It syncs as it starts, every five minutes, and a few seconds after a change; the one changed last wins. An event removed stays removed on your other computers. The server needs to be a `cabweb-sync` that knows CabLife (Cabweb's pull request that adds `cablife`).
+Where Cabweb syncs, CabLife does too, with the same server, account and sync key, so there's nothing more to set up. Events are locked with the sync key before they leave the computer, so the server keeps only what it can't read. It syncs as it starts, every five minutes, and a few seconds after a change; the one changed last wins. An event removed stays removed on your other computers. The server needs to be a `cabweb-sync` that knows CabLife (Cabweb's pull request that adds `cablife`), and, for a household, one that knows households (Cabweb's that adds them).
 
 ## Building it
 
 ```sh
 make                # cablife
-make test           # its tests (tests/run.sh)
+make test           # its tests (tests/run.sh; CABWEB_SYNC=path/to/cabweb-sync for a household's)
 sudo make install   # with a .desktop file (sudo make uninstall takes it out again)
 ```
 
