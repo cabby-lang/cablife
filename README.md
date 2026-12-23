@@ -42,7 +42,7 @@ sudo make install   # with a .desktop file (sudo make uninstall takes it out aga
 
 ### On Android
 
-`make apk` makes `cablife.apk`: CabLife on a phone, syncing with your
+`make apk` makes `cablife.apk`: CabLife on a phone, laid out for it (no side; the week as three days; a round + at the foot for a new event; the event's card fitting the screen), syncing with your
 server as it does on your computers (sign in to Cabweb's sync from it as
 you would there). Its typing brings up the phone's keyboard. Reminders
 come while it's open; with it closed, a phone has nothing to run
