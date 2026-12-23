@@ -21,6 +21,10 @@ use look
 use local events
 use local sync
 use local remind
+use local holidays
+use settings
+use secrets
+use users
 
 const int TOP = 52            // the bar's height
 const int SIDE = 236          // the side's width
@@ -45,7 +49,9 @@ const int F_ENDS = 3
 const int F_UNTIL = 4
 const int F_PLACE = 5
 const int F_NOTES = 6
-const int FIELDS = 7
+const int F_NAME = 7          // the people card's: your name
+const int F_CODE = 8          // ...and an invitation's code, typed
+const int FIELDS = 9
 
 object life : gui.window {
 	gui.canvas C
@@ -84,6 +90,23 @@ object life : gui.window {
 	long NoteAt
 	bool Tells               // $CABLIFE_TELL: what it does, printed (for its tests)
 	bool Typing              // something being typed in (a phone's keyboard shown for it)
+	// people: you, and your household's (each their color)
+	list person People
+	str Me                   // your person's id
+	list str Hidden          // the people whose events aren't shown (here)
+	str Sheet                // a card over the rest that isn't an event's: "people"
+	str InviteCode           // an invitation made, to be given (for two days)
+	str SheetProblem
+	// holidays: where, and those of the years round the one shown
+	str Place = "AU-NSW"
+	list holiday Known
+	long KnownYear
+	// a menu popped up: what it's for, its items, where
+	str Pop
+	list str PopItems
+	int PopOn = -1
+	double PopX
+	double PopY
 
 	void build {
 		set_title "CabLife"
@@ -108,6 +131,16 @@ object life : gui.window {
 			View = V.copy
 		}
 		Events = events.load
+		str Where = life_setting "holidays"
+		if Where.length > 0 {
+			Place = Where.copy
+		}
+		for H in life_setting("hidden").split " " {
+			if H.length > 0 {
+				Hidden.add H.copy
+			}
+		}
+		meet_myself
 		Reminded = remind.said
 		for i in FIELDS {
 			Typed.add ""
@@ -166,6 +199,7 @@ object life : gui.window {
 		E.Ends = Starts.length > 0 ? events.time_text(events.minutes(Starts) + 60) : ""
 		E.Calendar = Calendars.length > 0 ? Calendars[0].Name.copy : "Personal"
 		E.Remind = Starts.length > 0 ? 10 : -1
+		E.Person = Me.copy
 		edit E, true
 		Field = F_TITLE
 		Fresh = true
@@ -305,6 +339,7 @@ object life : gui.window {
 		}
 		event E
 		E.Id = events.new_id
+		E.Person = Me.copy
 		E.Calendar = Calendars.length > 0 ? Calendars[0].Name.copy : "Personal"
 		E.Changed = events.now_seconds
 		if From < 0 {
@@ -339,17 +374,75 @@ object life : gui.window {
 		}
 		if !Sync.load {
 			SyncSays = ""
+			if Tells {
+				println "sync: not set up here (Cabweb's server, token and key)"
+			}
 			return
 		}
+		Sync.Task = "sync"
 		Sync.Mine = Events.copy
+		Sync.People = People.copy
 		Syncing = true
 		ChangedAt = 0
 		Sync.start
 	}
 
+	// an invitation made, one taken, or the household left: then synced
+	void start_task const str &Task, const str &Code {
+		if Syncing {
+			SheetProblem = "Still syncing: try again in a moment"
+			return
+		}
+		if !Sync.load {
+			SheetProblem = "Households share Cabweb's sync server: set up syncing in Cabweb first"
+			return
+		}
+		SheetProblem = ""
+		if Task == "invite" {
+			InviteCode = ""
+		}
+		Sync.Task = Task.copy
+		Sync.Code = Code.copy
+		Sync.Mine = Events.copy
+		Sync.People = People.copy
+		Syncing = true
+		ChangedAt = 0
+		Sync.start
+		C.redraw
+	}
+
 	void synced {
 		Sync.wait
 		Syncing = false
+		str Task = Sync.Task.copy
+		if Task != "sync" {
+			// (the household as it now is, kept: made, joined or left)
+			bool Has = Sync.Household.length > 0
+			if Has && Sync.HouseKey.length > 0 {
+				settings.set "cablife", "household", Sync.Household
+				secrets.keep_in_keyring "cablife", "household key", Sync.HouseKey
+			} else if !Has && Sync.Problem.length == 0 {
+				settings.forget "cablife", "household"
+				secrets.remove_from_keyring "cablife", "household key"
+			}
+			if Sync.Problem.length > 0 {
+				SheetProblem = Sync.Problem.copy
+			} else if Task == "invite" {
+				InviteCode = Sync.Code.copy
+			} else if Task == "join" {
+				Typed[F_CODE] = ""
+				say "Joined the household"
+			} else if Task == "leave" {
+				say "Left the household"
+			}
+			Sync.Task = "sync"
+			if Tells {
+				println "household", Task, Sync.Problem.length > 0 ? "failed: " + Sync.Problem : (Task == "invite" ? InviteCode.copy : "ok")
+			}
+		}
+		if Tells {
+			println "synced", Sync.Problem.length > 0 ? "failed: " + Sync.Problem : "ok"
+		}
 		if Sync.Problem.length > 0 {
 			SyncSays = Sync.Problem.copy
 		} else {
@@ -360,15 +453,56 @@ object life : gui.window {
 				events.merge Events, Theirs
 				events.save Events
 			}
+			list person Folk = Sync.MergedPeople.copy
+			if events.merge_people People, Folk {
+				events.save_people People
+			}
+			own_color
+			if Tells {
+				for E in Events {
+					if !E.Gone && !Hidden.contains(E.Person) {
+						println "shown", E.Day, E.Title
+					}
+				}
+			}
 		}
 		C.redraw
+	}
+
+	// your color, if another in the household has it: one nobody has
+	// (the newer of the two changes: the one whose id is later)
+	void own_color {
+		int Mine = person_at Me
+		if Mine < 0 {
+			return
+		}
+		bool Clash = false
+		list str Taken
+		for P in People {
+			if P.Id != Me {
+				Taken.add P.Color.copy
+				Clash = Clash || P.Color == People[Mine].Color && P.Id < Me
+			}
+		}
+		if !Clash {
+			return
+		}
+		for C2 in events.person_colors {
+			if !Taken.contains(C2) {
+				People[Mine].Color = C2.copy
+				People[Mine].Changed = events.now_seconds
+				events.save_people People
+				ChangedAt = gui.now_ms
+				return
+			}
+		}
 	}
 
 	// ---- reminders
 
 	void tick {
 		// (typed into: the quick add, or a field of the card; on a phone, its keyboard)
-		bool Now = Adding || (Editing && Field >= 0)
+		bool Now = Adding || ((Editing || Sheet.length > 0) && Field >= 0)
 		if Now != Typing {
 			Typing = Now
 			C.set_typing Now
@@ -404,6 +538,127 @@ object life : gui.window {
 		Note = Words.copy
 		NoteAt = gui.now_ms
 		C.redraw
+	}
+
+	// ---- people
+
+	// you, as a person (made the first time: your name, the first color);
+	// your events from before there were people, yours
+	void meet_myself {
+		People = events.load_people
+		Me = life_setting "me"
+		bool Found = false
+		for P in People {
+			if P.Id == Me {
+				Found = true
+			}
+		}
+		if !Found {
+			Me = events.new_id
+			str Name = users.full_name
+			if Name.length == 0 {
+				Name = users.name
+			}
+			list str Colors = events.person_colors
+			str First = Name.length > 0 ? Name.split(" ")[0] : "Me"
+			person P = {.Id = Me.copy, .Name = First, .Color = Colors[People.length % 8].copy, .Changed = events.now_seconds}
+			People.add P
+			events.save_people People
+			life_keep_setting "me", Me
+		}
+		for i in Events.length {
+			if Events[i].Person.length == 0 {
+				Events[i].Person = Me.copy
+			}
+		}
+	}
+
+	int person_at const str &Id const {
+		for i in People.length {
+			if People[i].Id == Id {
+				return (int)i
+			}
+		}
+		return -1
+	}
+
+	str name_of const str &Id const {
+		int P = person_at Id
+		return P < 0 ? "Someone" : People[P].Name.copy
+	}
+
+	// whether there's a household (others' events here)
+	bool shared {
+		return settings.get("cablife", "household", "").length > 0
+	}
+
+	// an event's color: its person's, with others in the household; else its
+	// calendar's. A special day's: red.
+	str color_for int I {
+		if Events[I].Kind == "day" {
+			return "@danger"
+		}
+		if People.length > 1 {
+			int P = person_at Events[I].Person
+			if P >= 0 {
+				return People[P].Color.copy
+			}
+		}
+		return color_of Events[I].Calendar
+	}
+
+	// what's on a day, without those of people hidden here
+	list happening on_day date D {
+		list happening Out
+		for H in events.on_day Events, Calendars, D {
+			if !Hidden.contains(Events[H.Event].Person) {
+				Out.add H.copy
+			}
+		}
+		return Out
+	}
+
+	// a day's holidays (where), and the year's kept for the next
+	list holiday holidays_on date D {
+		if KnownYear != D.year {
+			Known.clear
+			for Y in D.year - 1 to D.year + 1 {
+				for H in holidays.in_year Y, Place {
+					Known.add H.copy
+				}
+			}
+			KnownYear = D.year
+		}
+		return holidays.on Known, events.day_text(D)
+	}
+
+	// a red day: a day off, or a special day
+	bool red_day date D {
+		for H in holidays_on D {
+			if H.Off {
+				return true
+			}
+		}
+		for H in on_day D {
+			if Events[H.Event].Kind == "day" {
+				return true
+			}
+		}
+		return false
+	}
+
+	// ---- text: bigger on a phone, to be read at arm's length
+
+	double big {
+		return narrow ? 1.3 : 1.0
+	}
+
+	str sans int Size {
+		return "Sans " + ((int)((double)Size * big + 0.5)).text
+	}
+
+	str bold int Size {
+		return "Sans Bold " + ((int)((double)Size * big + 0.5)).text
 	}
 
 	// ---- drawing
@@ -445,7 +700,7 @@ object life : gui.window {
 		look.card_edged C, X0, Y0, W, H, E
 		// (narrow: the heading, that the bar has no room for, at the card's top)
 		if Thin {
-			C.set_font "Sans Bold 15"
+			C.set_font bold(15)
 			C.set_color TEXT
 			C.write X0 + 16.0, Y0 + 12.0, heading
 			Y0 += 36.0
@@ -475,6 +730,12 @@ object life : gui.window {
 		if Editing {
 			draw_card
 		}
+		if Sheet == "people" {
+			draw_people
+		}
+		if Pop.length > 0 {
+			draw_pop
+		}
 	}
 
 	void button double X, double Y, const str &Icon, const str &What {
@@ -488,7 +749,7 @@ object life : gui.window {
 
 	// a chip with words: its width
 	double chip double X, double Y, const str &Words, const str &What, int N, bool On {
-		C.set_font "Sans 13"
+		C.set_font sans(13)
 		double W = C.text_width(Words) + 28.0
 		str Fill = On ? ACCENT.copy : (under(X, Y, W, 36.0) ? BORDER.copy : FIELD.copy)
 		C.set_color Fill
@@ -509,21 +770,52 @@ object life : gui.window {
 		button 56.0 + Tw, Y, "right", "forward"
 		bool Thin = narrow
 		str Heading = Thin ? "" : heading
+		double R = W - 8.0
+		if Thin {
+			// (a phone's menu, at the right: people, holidays, a special
+			// day, syncing)
+			R -= 36.0
+			double Mx = R
+			R -= 6.0
+			if under Mx, Y, 36.0, 36.0 {
+				C.set_color BORDER
+				C.fill_round_rectangle Mx, Y, 36.0, 36.0, look.control_radius
+			}
+			C.set_color TEXT
+			C.set_line_width 2.0
+			C.path Mx + 6.0, Y + 6.0, 1.0, "M4 7h16M4 12h16M4 17h16"
+			zone_add Mx, Y, 36.0, 36.0, "menu", 0, ""
+		}
 		if !Thin {
-			C.set_font "Sans Bold 15"
+			C.set_font bold(15)
 			C.set_color TEXT
 			C.write 104.0 + Tw, Y + 8.0, Heading
 		}
-		double R = W - 8.0
 		// the views, on the right
 		list str Names = {"Agenda", "Week", "Month"}
 		list str Keys = {"agenda", "week", "month"}
-		for i in 3 {
-			C.set_font "Sans 13"
-			double Cw = C.text_width(Names[i]) + 28.0
+		if Thin {
+			// (a phone's: the view shown, a menu of the three)
+			int On = 0
+			for i in 3 {
+				if View == Keys[i] {
+					On = (int)i
+				}
+			}
+			C.set_font sans(13)
+			str Words = Names[On] + " ▾"
+			double Cw = C.text_width(Words) + 28.0
 			R -= Cw
-			chip R, Y, Names[i], "view", (int)i, View == Keys[i]
+			chip R, Y, Words, "views", 0, false
 			R -= 6.0
+		} else {
+			for i in 3 {
+				C.set_font sans(13)
+				double Cw = C.text_width(Names[i]) + 28.0
+				R -= Cw
+				chip R, Y, Names[i], "view", (int)i, View == Keys[i]
+				R -= 6.0
+			}
 		}
 		R -= 10.0
 		// adding quickly
@@ -545,7 +837,7 @@ object life : gui.window {
 			C.set_color Adding ? ACCENT : SUBTEXT
 			C.set_line_width 2.0
 			C.path Ax + 10.0, Y + 8.0, 0.8333, "M12 5v14M5 12h14"
-			C.set_font "Sans 13"
+			C.set_font sans(13)
 			C.set_color AddText.length > 0 ? TEXT : FAINT
 			str Shown = AddText.length > 0 ? AddText.copy : "Add: Lesson with Ada tue 4pm"
 			str Fitted = look.fitted C, Shown, Aw - 48.0
@@ -586,17 +878,17 @@ object life : gui.window {
 		C.set_color under(Bx, By, W - 24.0, 40.0) ? ON_ACCENT : TEXT
 		C.set_line_width 2.0
 		C.path Bx + 14.0, By + 10.0, 0.8333, "M12 5v14M5 12h14"
-		C.set_font "Sans Bold 13"
+		C.set_font bold(13)
 		C.write Bx + 42.0, By + 11.0, "New event"
 		zone_add Bx, By, W - 24.0, 40.0, "new", 0, ""
 		// the little month: the picked day's
 		double My = By + 56.0
-		C.set_font "Sans Bold 13"
+		C.set_font bold(13)
 		C.set_color TEXT
 		C.write 16.0, My, Picked.format("mmmm yyyy")
 		double Cell = (W - 24.0) / 7.0
 		list str Short = {"M", "T", "W", "T", "F", "S", "S"}
-		C.set_font "Sans 11"
+		C.set_font sans(11)
 		for i in 7 {
 			C.set_color SUBTEXT
 			look.write_centered C, 12.0 + Cell * (double)i + Cell / 2.0, My + 24.0, Short[i]
@@ -621,7 +913,7 @@ object life : gui.window {
 			C.set_color Ink
 			look.write_centered C, Cx + Cell / 2.0, Cy + 1.0, D.day.text
 			// (a dot under a day with something on)
-			if D != Picked && events.on_day(Events, Calendars, D).length > 0 {
+			if D != Picked && on_day(D).length > 0 {
 				C.set_color This ? ACCENT : FAINT
 				C.fill_circle Cx + Cell / 2.0, Cy + 19.0, 1.5
 			}
@@ -629,7 +921,7 @@ object life : gui.window {
 		}
 		// the calendars: shown or not
 		double Ky = My + 44.0 + 26.0 * 6.0 + 18.0
-		C.set_font "Sans Bold 13"
+		C.set_font bold(13)
 		C.set_color TEXT
 		C.write 16.0, Ky, "Calendars"
 		Ky += 26.0
@@ -650,15 +942,56 @@ object life : gui.window {
 				C.set_line_width 2.0
 				C.round_rectangle 17.0, Ky + 2.0, 16.0, 16.0, 5.0
 			}
-			C.set_font "Sans 13"
+			C.set_font sans(13)
 			C.set_color On ? TEXT : SUBTEXT
 			C.write 44.0, Ky + 2.0, Calendars[i].Name
 			zone_add 8.0, Ky - 4.0, W - 16.0, 30.0, "calendar", (int)i, ""
 			Ky += 32.0
 		}
+		// the people (each shown or not), and the holidays shown
+		Ky += 12.0
+		C.set_font bold(13)
+		C.set_color TEXT
+		C.write 16.0, Ky, "People"
+		C.set_font sans(12)
+		C.set_color under(W - 80.0, Ky - 4.0, 72.0, 24.0) ? ACCENT : SUBTEXT
+		C.write W - 16.0 - C.text_width("Manage"), Ky + 1.0, "Manage"
+		zone_add W - 80.0, Ky - 4.0, 72.0, 24.0, "people", 0, ""
+		Ky += 26.0
+		for i in People.length {
+			bool On = !Hidden.contains(People[i].Id)
+			if under 8.0, Ky - 4.0, W - 16.0, 30.0 {
+				C.set_color BORDER
+				C.fill_round_rectangle 8.0, Ky - 4.0, W - 16.0, 30.0, look.control_radius
+			}
+			str Col = People[i].Color.copy
+			C.set_color Col
+			if On {
+				C.fill_circle 25.0, Ky + 10.0, 9.0
+			} else {
+				C.set_line_width 2.0
+				C.circle 25.0, Ky + 10.0, 8.0
+			}
+			C.set_font sans(13)
+			C.set_color On ? TEXT : SUBTEXT
+			C.write 44.0, Ky + 2.0, People[i].Name + (People[i].Id == Me ? " (you)" : "")
+			zone_add 8.0, Ky - 4.0, W - 16.0, 30.0, "person", (int)i, ""
+			Ky += 32.0
+		}
+		Ky += 8.0
+		if under 8.0, Ky - 4.0, W - 16.0, 30.0 {
+			C.set_color BORDER
+			C.fill_round_rectangle 8.0, Ky - 4.0, W - 16.0, 30.0, look.control_radius
+		}
+		C.set_color "@danger"
+		C.fill_round_rectangle 16.0, Ky + 1.0, 18.0, 18.0, 5.0
+		C.set_font sans(13)
+		C.set_color TEXT
+		C.write 44.0, Ky + 2.0, look.fitted(C, "Holidays: " + holidays.place_words(Place), W - 60.0)
+		zone_add 8.0, Ky - 4.0, W - 16.0, 30.0, "places", 0, ""
 		// syncing, at the foot
 		if SyncSays.length > 0 || Syncing {
-			C.set_font "Sans 11"
+			C.set_font sans(11)
 			C.set_color SUBTEXT
 			str S = Syncing ? "Syncing…" : SyncSays.copy
 			str Fitted = look.fitted C, S, W - 32.0
@@ -678,7 +1011,7 @@ object life : gui.window {
 		double Pad = 10.0
 		double Cw = (W - 2.0 * Pad) / 7.0
 		list str Names = {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"}
-		C.set_font "Sans 12"
+		C.set_font sans(12)
 		for i in 7 {
 			C.set_color SUBTEXT
 			str N = Cw < 110.0 ? Names[i][0 to 2] : Names[i].copy
@@ -704,44 +1037,56 @@ object life : gui.window {
 				C.fill_round_rectangle Cx + 2.0, Cy + 2.0, Cw - 4.0, Ch - 4.0, look.control_radius
 			}
 			zone_add Cx, Cy, Cw, Ch, "day", 0, DayText
-			C.set_font D == Today ? "Sans Bold 13" : "Sans 13"
+			C.set_font D == Today ? bold(13) : sans(13)
 			if D == Today {
 				C.set_color ACCENT
 				C.fill_circle Cx + 18.0, Cy + 16.0, 12.0
 				C.set_color ON_ACCENT
+			} else if red_day D {
+				C.set_color This ? "@danger" : FAINT.copy
 			} else {
 				C.set_color This ? TEXT : FAINT
 			}
 			look.write_centered C, Cx + 18.0, Cy + 8.0, D.day.text
-			// what's on
-			list happening On = events.on_day Events, Calendars, D
-			double Ey = Cy + 32.0
-			int Room = (int)((Ch - 36.0) / 21.0)
+			// its holidays (red: in nobody's way), then what's on
+			double Row = 21.0 * big
+			double Ey = Cy + 32.0 * big
+			for Hol in holidays_on D {
+				C.set_font sans(11)
+				C.set_color Hol.Off ? (This ? "@danger" : FAINT.copy) : SUBTEXT
+				C.write Cx + 8.0, Ey + 2.0, look.fitted(C, Hol.Name, Cw - 14.0)
+				Ey += Row
+			}
+			list happening On = on_day D
+			int Room = (int)((Cy + Ch - Ey - 4.0) / Row)
 			for j in On.length {
 				int I = On[j].Event
 				if (int)j >= Room - 1 && On.length > (long)Room {
-					C.set_font "Sans 11"
+					C.set_font sans(11)
 					C.set_color SUBTEXT
-					C.write Cx + 10.0, Ey + 2.0, (On.length - j).text + " more"
+					C.write Cx + 10.0, Ey + 2.0, "+" + (On.length - j).text
 					break
 				}
-				str Col = color_of Events[I].Calendar
-				if Events[I].Starts.length == 0 {
+				str Col = color_for I
+				if Events[I].Kind == "day" {
+					// (a special day: red words, no band, in nobody's way)
+					C.set_color This ? "@danger" : FAINT.copy
+				} else if Events[I].Starts.length == 0 {
 					// (the whole day: a band of its colour)
 					C.set_color Col + (This ? "" : "80")
-					C.fill_round_rectangle Cx + 6.0, Ey, Cw - 12.0, 19.0, 5.0
+					C.fill_round_rectangle Cx + 6.0, Ey, Cw - 12.0, Row - 2.0, 5.0
 					C.set_color "#11111b"
 				} else {
 					C.set_color Col
 					C.fill_circle Cx + 12.0, Ey + 9.5, 3.5
 					C.set_color This ? TEXT : SUBTEXT
 				}
-				C.set_font "Sans 11"
+				C.set_font sans(11)
 				str L = line_of I
 				str Fitted = look.fitted C, L, Cw - 30.0
-				C.write Cx + (Events[I].Starts.length == 0 ? 11.0 : 20.0), Ey + 3.0, Fitted
-				zone_add Cx + 4.0, Ey, Cw - 8.0, 19.0, "event", I, DayText
-				Ey += 21.0
+				C.write Cx + (Events[I].Starts.length == 0 ? (Events[I].Kind == "day" ? 8.0 : 11.0) : 20.0), Ey + 3.0, Fitted
+				zone_add Cx + 4.0, Ey, Cw - 8.0, Row - 2.0, "event", I, DayText
+				Ey += Row
 			}
 		}
 	}
@@ -757,40 +1102,55 @@ object life : gui.window {
 		int MostAllDay = 0
 		for i in Days {
 			date D = M + (long)i
-			int N = 0
-			for H2 in events.on_day Events, Calendars, D {
+			int N = (int)holidays_on(D).length
+			for H2 in on_day D {
 				if Events[H2.Event].Starts.length == 0 {
 					N++
 				}
 			}
 			MostAllDay = N > MostAllDay ? N : MostAllDay
 		}
-		double Head = 48.0 + 22.0 * (double)MostAllDay
+		double Band = 22.0 * big
+		double Head = 48.0 * big + Band * (double)MostAllDay
 		for i in Days {
 			date D = M + (long)i
 			double Cx = X0 + Hours + Cw * (double)i
-			C.set_font "Sans 12"
-			C.set_color D == Today ? ACCENT : SUBTEXT
+			C.set_font sans(12)
+			bool Red = red_day D
+			C.set_color D == Today ? ACCENT.copy : (Red ? "@danger" : SUBTEXT.copy)
 			C.write Cx + 8.0, Y0 + 10.0, D.format("ddd")
-			C.set_font D == Today ? "Sans Bold 16" : "Sans 16"
-			C.set_color D == Today ? ACCENT : TEXT
-			C.write Cx + 8.0, Y0 + 24.0, D.day.text
-			zone_add Cx, Y0, Cw, 48.0, "pick", 0, events.day_text(D)
-			double Ay = Y0 + 48.0
-			for H2 in events.on_day Events, Calendars, D {
+			C.set_font D == Today ? bold(16) : sans(16)
+			C.set_color D == Today ? ACCENT.copy : (Red ? "@danger" : TEXT.copy)
+			C.write Cx + 8.0, Y0 + 24.0 * big, D.day.text
+			zone_add Cx, Y0, Cw, 48.0 * big, "pick", 0, events.day_text(D)
+			double Ay = Y0 + 48.0 * big
+			// (its holidays: red, the days off filled)
+			for Hol in holidays_on D {
+				if Hol.Off {
+					C.set_color "@danger"
+					C.fill_round_rectangle Cx + 2.0, Ay, Cw - 4.0, Band - 2.0, 5.0
+					C.set_color "#11111b"
+				} else {
+					C.set_color "@danger"
+				}
+				C.set_font sans(11)
+				C.write Cx + 8.0, Ay + 3.0, look.fitted(C, Hol.Name, Cw - 14.0)
+				Ay += Band
+			}
+			for H2 in on_day D {
 				int I = H2.Event
 				if Events[I].Starts.length > 0 {
 					continue
 				}
-				str Col = color_of Events[I].Calendar
+				str Col = color_for I
 				C.set_color Col
-				C.fill_round_rectangle Cx + 2.0, Ay, Cw - 4.0, 20.0, 5.0
+				C.fill_round_rectangle Cx + 2.0, Ay, Cw - 4.0, Band - 2.0, 5.0
 				C.set_color "#11111b"
-				C.set_font "Sans 11"
+				C.set_font sans(11)
 				str Fitted = look.fitted C, Events[I].Title, Cw - 14.0
 				C.write Cx + 8.0, Ay + 3.0, Fitted
-				zone_add Cx + 2.0, Ay, Cw - 4.0, 20.0, "event", I, events.day_text(D)
-				Ay += 22.0
+				zone_add Cx + 2.0, Ay, Cw - 4.0, Band - 2.0, "event", I, events.day_text(D)
+				Ay += Band
 			}
 		}
 		// the hours: lines, scrolled (7am at the top, to begin with)
@@ -809,7 +1169,7 @@ object life : gui.window {
 			C.set_color BORDER
 			C.fill_rectangle X0 + Hours, Ly, W - Hours - 12.0, 1.0
 			if h > 0 && h < 24 {
-				C.set_font "Sans 11"
+				C.set_font sans(11)
 				C.set_color SUBTEXT
 				str Ht = events.shown_time events.time_text((int)h * 60), Clock24
 				C.write X0 + Hours - 8.0 - C.text_width(Ht), Ly - 7.0, Ht
@@ -833,7 +1193,7 @@ object life : gui.window {
 				C.fill_rectangle Cx, Ny - 1.0, Cw, 2.0
 				C.fill_circle Cx, Ny, 4.0
 			}
-			for H2 in events.on_day Events, Calendars, D {
+			for H2 in on_day D {
 				int I = H2.Event
 				if Events[I].Starts.length == 0 {
 					continue
@@ -844,17 +1204,17 @@ object life : gui.window {
 				double By = Gy + HOUR * (double)S / 60.0 - WeekScroll
 				double Bh = HOUR * (double)(En - S) / 60.0
 				Bh = Bh < 22.0 ? 22.0 : Bh
-				str Col = color_of Events[I].Calendar
+				str Col = color_for I
 				C.set_color Col + "40"
 				C.fill_round_rectangle Cx + 3.0, By + 1.0, Cw - 6.0, Bh - 2.0, 6.0
 				C.set_color Col
 				C.fill_round_rectangle Cx + 3.0, By + 1.0, 4.0, Bh - 2.0, 2.0
-				C.set_font "Sans Bold 11"
+				C.set_font bold(11)
 				C.set_color TEXT
 				str Fitted = look.fitted C, Events[I].Title, Cw - 20.0
 				C.write Cx + 12.0, By + 4.0, Fitted
 				if Bh > 36.0 {
-					C.set_font "Sans 11"
+					C.set_font sans(11)
 					C.set_color SUBTEXT
 					str When = events.shown_time(Events[I].Starts, Clock24) + " – " + events.shown_time(Events[I].Ends, Clock24)
 					str Fw = look.fitted C, When, Cw - 20.0
@@ -872,44 +1232,59 @@ object life : gui.window {
 		int Shown = 0
 		for k in 90 {
 			date D = Focus + (long)k
-			list happening On = events.on_day Events, Calendars, D
-			if On.length == 0 {
+			list happening On = on_day D
+			list holiday Hols = holidays_on D
+			if On.length == 0 && Hols.length == 0 {
 				continue
 			}
 			if Y > Y0 + H {
 				break
 			}
-			C.set_font "Sans Bold 13"
+			C.set_font bold(13)
 			C.set_color D == Today ? ACCENT : TEXT
 			str Says = D == Today ? "Today, " + D.format("dddd d mmmm") : (D == Today + 1 ? "Tomorrow, " + D.format("dddd d mmmm") : D.format("dddd d mmmm yyyy"))
 			C.write X0 + 24.0, Y, Says
-			Y += 28.0
+			Y += 28.0 * big
+			C.set_font sans(13)
+			double WhenW = C.text_width("12:30pm – 12:30pm") + 16.0
+			for Hol in Hols {
+				C.set_color "@danger"
+				C.fill_round_rectangle X0 + 28.0, Y + 1.0, 4.0, 18.0 * big, 2.0
+				C.set_font sans(13)
+				C.set_color SUBTEXT
+				C.write X0 + 44.0, Y + 1.0, Hol.Off ? "Holiday" : "All day"
+				C.set_color "@danger"
+				C.write X0 + 44.0 + WhenW, Y + 1.0, look.fitted(C, Hol.Name, W - WhenW - 100.0)
+				Y += 32.0 * big
+			}
 			for j in On.length {
 				int I = On[j].Event
 				double Rw = W - 48.0
-				if under X0 + 16.0, Y - 4.0, Rw + 16.0, 30.0 {
+				double Rh = 30.0 * big
+				if under X0 + 16.0, Y - 4.0, Rw + 16.0, Rh {
 					C.set_color BORDER
-					C.fill_round_rectangle X0 + 16.0, Y - 4.0, Rw + 16.0, 30.0, look.control_radius
+					C.fill_round_rectangle X0 + 16.0, Y - 4.0, Rw + 16.0, Rh, look.control_radius
 				}
-				str Col = color_of Events[I].Calendar
+				str Col = color_for I
 				C.set_color Col
-				C.fill_round_rectangle X0 + 28.0, Y + 1.0, 4.0, 18.0, 2.0
-				C.set_font "Sans 13"
+				C.fill_round_rectangle X0 + 28.0, Y + 1.0, 4.0, 18.0 * big, 2.0
+				C.set_font sans(13)
 				C.set_color SUBTEXT
-				str When = Events[I].Starts.length == 0 ? "All day" : events.shown_time(Events[I].Starts, Clock24) + " – " + events.shown_time(Events[I].Ends, Clock24)
-				C.write X0 + 44.0, Y + 1.0, When
-				C.set_color TEXT
-				str T = Events[I].Title + (Events[I].Place.length > 0 ? " · " + Events[I].Place : "")
-				str Fitted = look.fitted C, T, Rw - 200.0
-				C.write X0 + 200.0, Y + 1.0, Fitted
-				zone_add X0 + 16.0, Y - 4.0, Rw + 16.0, 30.0, "event", I, events.day_text(D)
-				Y += 32.0
+				str When = Events[I].Starts.length == 0 ? (Events[I].Kind == "day" ? "Special day" : "All day") : events.shown_time(Events[I].Starts, Clock24) + " – " + events.shown_time(Events[I].Ends, Clock24)
+				C.write X0 + 44.0, Y + 1.0, look.fitted(C, When, WhenW - 8.0)
+				C.set_color Events[I].Kind == "day" ? "@danger" : TEXT.copy
+				str Whose = People.length > 1 && Events[I].Person != Me ? " (" + name_of(Events[I].Person) + ")" : ""
+				str T = Events[I].Title + Whose + (Events[I].Place.length > 0 ? " · " + Events[I].Place : "")
+				str Fitted = look.fitted C, T, Rw - WhenW - 20.0
+				C.write X0 + 44.0 + WhenW, Y + 1.0, Fitted
+				zone_add X0 + 16.0, Y - 4.0, Rw + 16.0, Rh, "event", I, events.day_text(D)
+				Y += 32.0 * big
 			}
 			Y += 12.0
 			Shown++
 		}
 		if Shown == 0 {
-			C.set_font "Sans 14"
+			C.set_font sans(14)
 			C.set_color SUBTEXT
 			look.write_centered C, X0 + W / 2.0, Y0 + H / 2.0 - 10.0, "Nothing in the next 90 days"
 		}
@@ -919,7 +1294,7 @@ object life : gui.window {
 		if Note.length == 0 {
 			return
 		}
-		C.set_font "Sans 13"
+		C.set_font sans(13)
 		double Nw = C.text_width(Note) + 32.0
 		double Nx = X0 + (W - Nw) / 2.0
 		double Ny = Y0 + H - 56.0
@@ -932,10 +1307,10 @@ object life : gui.window {
 	// ---- the event's card, over the rest
 
 	void field double X, double Y, double W, const str &Label, int F, const str &Hint {
-		C.set_font "Sans 12"
+		C.set_font sans(12)
 		C.set_color SUBTEXT
 		C.write X, Y, Label
-		double Fy = Y + 18.0
+		double Fy = Y + 6.0 + 16.0 * big
 		C.set_color FIELD
 		C.fill_round_rectangle X, Fy, W, 36.0, look.control_radius
 		if Field == F {
@@ -943,7 +1318,7 @@ object life : gui.window {
 			C.set_line_width 1.5
 			C.round_rectangle X + 0.75, Fy + 0.75, W - 1.5, 34.5, look.control_radius
 		}
-		C.set_font "Sans 13"
+		C.set_font sans(13)
 		C.set_color Typed[F].length > 0 ? TEXT : FAINT
 		str Shown = Typed[F].length > 0 ? Typed[F].copy : Hint.copy
 		str Fitted = look.fitted C, Shown, W - 24.0
@@ -957,10 +1332,10 @@ object life : gui.window {
 
 	// a chip that changes what it says each click: its width
 	double choice double X, double Y, const str &Label, const str &Words, const str &What {
-		C.set_font "Sans 12"
+		C.set_font sans(12)
 		C.set_color SUBTEXT
 		C.write X, Y, Label
-		return chip X, Y + 18.0, Words, What, 0, false
+		return chip X, Y + 6.0 + 16.0 * big, Words, What, 0, false
 	}
 
 	void draw_card {
@@ -969,8 +1344,8 @@ object life : gui.window {
 		C.set_color "#00000070"
 		C.fill_rectangle 0.0, 0.0, W, H
 		zone_add 0.0, 0.0, W, H, "outside", 0, ""
-		double Cw = W - 16.0 < 520.0 ? W - 16.0 : 520.0
-		double Ch = H - 24.0 < 600.0 ? H - 24.0 : 600.0
+		double Cw = W - 16.0 < 560.0 ? W - 16.0 : 560.0
+		double Ch = H - 24.0 < 720.0 ? H - 24.0 : 720.0
 		double X = (W - Cw) / 2.0
 		double Y = (H - Ch) / 2.0
 		Y = Y < 12.0 ? 12.0 : Y
@@ -979,47 +1354,78 @@ object life : gui.window {
 		double In = X + 24.0
 		double Iw = Cw - 48.0
 		double At = Y + 20.0
-		C.set_font "Sans Bold 16"
+		C.set_font bold(16)
 		C.set_color TEXT
-		C.write In, At, IsNew ? "New event" : "Event"
-		At += 36.0
-		field In, At, Iw, "What", F_TITLE, "Lesson with Ada"
-		At += 64.0
-		bool AllDay = Draft.Starts.length == 0 && Typed[F_STARTS].length == 0
+		C.write In, At, IsNew ? (Draft.Kind == "day" ? "New special day" : "New event") : (Draft.Kind == "day" ? "Special day" : "Event")
+		At += 36.0 * big
+		field In, At, Iw, "What", F_TITLE, Draft.Kind == "day" ? "Ada's birthday" : "Lesson with Ada"
+		At += 64.0 * big
+		// the day, and its times (unless it's the whole day: a switch)
+		bool Special = Draft.Kind == "day"
+		bool AllDay = Special || Draft.Starts.length == 0 && Typed[F_STARTS].length == 0
 		double Third = (Iw - 24.0) / 3.0
-		field In, At, AllDay ? Iw - 132.0 : Third + 40.0, "Day", F_DAY, "tomorrow, 25 Dec"
+		if !Special {
+			// (beside the day's label, at the end of its field)
+			C.set_font sans(12)
+			C.set_color AllDay ? ACCENT : SUBTEXT
+			double Sw = 36.0
+			double Ex = In + Third + 40.0
+			C.write Ex - Sw - 8.0 - C.text_width("All day"), At, "All day"
+			look.switch C, Ex - Sw, At - 2.0, AllDay
+			zone_add Ex - Sw - 70.0, At - 6.0, Sw + 70.0, 24.0, "all day", 0, ""
+		}
+		field In, At, AllDay ? Iw : Third + 40.0, "Day", F_DAY, "tomorrow, 25 Dec"
 		if !AllDay {
 			field In + Third + 52.0, At, Third - 20.0, "Starts", F_STARTS, "4pm"
 			field In + 2.0 * Third + 44.0, At, Third - 20.0, "Ends", F_ENDS, "5pm"
 		}
-		// the whole day, or not
-		double Ax = AllDay ? In + Iw - 120.0 : 0.0
-		if AllDay {
-			C.set_font "Sans 12"
-			C.set_color SUBTEXT
-			C.write Ax, At, "All day"
-		}
-		At += 64.0
-		C.set_font "Sans 12"
+		At += 64.0 * big
+		// what it is, how it repeats, its reminder: each a menu (a row
+		// each, if they don't fit side by side)
 		double Rx = In
-		double Rw = choice Rx, At, "Repeats", events.repeat_words(Draft.Repeats), "repeats"
-		double Mx = Rx + Rw + 12.0
-		double Mw = choice Mx, At, "Reminder", events.remind_words(Draft.Remind), "remind"
-		double Tx = Mx + Mw + 12.0
-		choice Tx, At, "Time", AllDay ? "All day" : "At a time", "all day"
-		At += 64.0
+		double Kw = choice Rx, At, "What it is", Special ? "Special day ▾" : "Event ▾", "kind"
+		Rx += Kw + 12.0
+		C.set_font sans(13)
+		str RepWords = events.repeat_words(Draft.Repeats) + " ▾"
+		if Rx + C.text_width(RepWords) + 28.0 > In + Iw {
+			Rx = In
+			At += 64.0 * big
+		}
+		double Rw = choice Rx, At, "Repeats", RepWords, "repeats"
+		Rx += Rw + 12.0
+		str RemWords = events.remind_words(Draft.Remind) + " ▾"
+		C.set_font sans(13)
+		if Rx + C.text_width(RemWords) + 28.0 > In + Iw {
+			Rx = In
+			At += 64.0 * big
+		}
+		choice Rx, At, "Reminder", RemWords, "remind"
+		At += 64.0 * big
 		if Draft.Repeats.length > 0 {
 			field In, At, Iw / 2.0, "Until (empty: for ever)", F_UNTIL, "for ever"
-			At += 64.0
+			At += 64.0 * big
+		}
+		// whose (with a household): a person's, shared or only theirs
+		if People.length > 1 || shared {
+			double Ww = choice In, At, "Whose", name_of(Draft.Person) + " ▾", "whose"
+			if shared {
+				double Px = In + Ww + 24.0
+				C.set_font sans(12)
+				C.set_color SUBTEXT
+				C.write Px, At, "Only theirs (not the household's)"
+				look.switch C, Px, At + 24.0, Draft.Private
+				zone_add Px, At + 18.0, 200.0, 32.0, "private", 0, ""
+			}
+			At += 64.0 * big
 		}
 		// its calendar
-		C.set_font "Sans 12"
+		C.set_font sans(12)
 		C.set_color SUBTEXT
 		C.write In, At, "Calendar"
 		double Kx = In
 		for i in Calendars.length {
 			bool On = Calendars[i].Name == Draft.Calendar
-			C.set_font "Sans 13"
+			C.set_font sans(13)
 			double Kw = C.text_width(Calendars[i].Name) + 40.0
 			str Fill = On ? FIELD.copy : (under(Kx, At + 18.0, Kw, 32.0) ? BORDER.copy : CARD.copy)
 			C.set_color Fill
@@ -1043,13 +1449,13 @@ object life : gui.window {
 		// what's wrong, and the buttons
 		double Fy = Y + Ch - 56.0
 		if EditProblem.length > 0 {
-			C.set_font "Sans 12"
+			C.set_font sans(12)
 			C.set_color "@danger"
 			str Fitted = look.fitted C, EditProblem, Iw
 			C.write In, Fy - 26.0, Fitted
 		}
 		double Bx = X + Cw - 24.0
-		C.set_font "Sans Bold 13"
+		C.set_font bold(13)
 		double Sw = C.text_width("Save") + 36.0
 		Bx -= Sw
 		C.set_color ACCENT
@@ -1057,7 +1463,7 @@ object life : gui.window {
 		C.set_color ON_ACCENT
 		C.write Bx + 18.0, Fy + 9.0, "Save"
 		zone_add Bx, Fy, Sw, 36.0, "save", 0, ""
-		C.set_font "Sans 13"
+		C.set_font sans(13)
 		double Kw2 = C.text_width("Cancel") + 32.0
 		Bx -= Kw2 + 8.0
 		C.set_color under(Bx, Fy, Kw2, 36.0) ? BORDER : FIELD
@@ -1075,6 +1481,327 @@ object life : gui.window {
 			C.write In + 16.0, Fy + 9.0, Del
 			zone_add In, Fy, Dw, 36.0, "delete", 0, ""
 		}
+	}
+
+	// ---- menus: a card of choices over the rest, under where it was asked
+
+	void pop_up const str &For, const list str &Items, int On {
+		Pop = For.copy
+		PopItems = Items.copy
+		PopOn = On
+		PopX = (double)C.mouse_x
+		PopY = (double)C.mouse_y + 12.0
+		C.redraw
+	}
+
+	void draw_pop {
+		C.set_font sans(14)
+		double Row = 40.0 * big
+		double Pw = 160.0
+		for It in PopItems {
+			double Tw = C.text_width(It) + 48.0
+			Pw = Tw > Pw ? Tw : Pw
+		}
+		double W = (double)C.width
+		double H = (double)C.height
+		Pw = Pw > W - 16.0 ? W - 16.0 : Pw
+		double Ph = Row * (double)PopItems.length + 12.0
+		double X = PopX + Pw > W - 8.0 ? W - 8.0 - Pw : PopX
+		double Y = PopY + Ph > H - 8.0 ? H - 8.0 - Ph : PopY
+		X = X < 8.0 ? 8.0 : X
+		Y = Y < 8.0 ? 8.0 : Y
+		look.card_edged C, X, Y, Pw, Ph, ACCENT
+		for i in PopItems.length {
+			double Ry = Y + 6.0 + Row * (double)i
+			bool On = (int)i == PopOn
+			if On || under(X + 6.0, Ry, Pw - 12.0, Row) {
+				C.set_color On ? FIELD.copy : BORDER.copy
+				C.fill_round_rectangle X + 6.0, Ry, Pw - 12.0, Row - 2.0, look.control_radius
+			}
+			C.set_color On ? ACCENT : TEXT
+			C.write X + 18.0, Ry + (Row - 18.0 * big) / 2.0, look.fitted(C, PopItems[i], Pw - 36.0)
+			zone_add X + 6.0, Ry, Pw - 12.0, Row, "pop", (int)i, ""
+		}
+	}
+
+	void pop_chosen int N {
+		str For = Pop.copy
+		Pop = ""
+		if For == "repeats" {
+			list str Kinds = {"", "daily", "weekdays", "weekly", "fortnightly", "monthly", "yearly"}
+			Draft.Repeats = Kinds[N].copy
+		} else if For == "remind" {
+			list int Kinds = {-1, 0, 5, 10, 15, 30, 60, 120, 1440}
+			Draft.Remind = Kinds[N]
+		} else if For == "kind" {
+			Draft.Kind = N == 1 ? "day" : ""
+			if N == 1 {
+				// (a special day: the whole day, every year, no reminder of a time)
+				Draft.Starts = ""
+				Draft.Ends = ""
+				Typed[F_STARTS] = ""
+				Typed[F_ENDS] = ""
+				if Draft.Repeats.length == 0 {
+					Draft.Repeats = "yearly"
+				}
+			}
+		} else if For == "whose" {
+			Draft.Person = People[N].Id.copy
+		} else if For == "menu" {
+			if N == 0 {
+				open_people
+			} else if N == 1 {
+				choose_place
+			} else if N == 2 {
+				new_special_day
+			} else {
+				sync_now
+			}
+		} else if For == "views" {
+			list str Keys = {"agenda", "week", "month"}
+			show_view Keys[N]
+		} else if For == "places" {
+			list str Places = holidays.places
+			Place = Places[N].copy
+			life_keep_setting "holidays", Place
+			KnownYear = 0
+			say "Holidays: " + holidays.place_words(Place)
+		}
+		if Tells {
+			println "chose", For, N
+		}
+	}
+
+	void choose_place {
+		list str Words
+		list str Places = holidays.places
+		int On = 0
+		for i in Places.length {
+			Words.add holidays.place_words(Places[i])
+			if Places[i] == Place {
+				On = (int)i
+			}
+		}
+		pop_up "places", Words, On
+	}
+
+	void new_special_day {
+		new_event events.day_text(Picked), ""
+		Draft.Kind = "day"
+		Draft.Repeats = "yearly"
+		Draft.Remind = -1
+	}
+
+	// ---- the people card: you (your name, your color), your household's,
+	// and an invitation made or taken
+
+	void open_people {
+		Sheet = "people"
+		SheetProblem = ""
+		Field = F_NAME
+		Fresh = false
+		int P = person_at Me
+		Typed[F_NAME] = P >= 0 ? People[P].Name.copy : ""
+		Typed[F_CODE] = ""
+		C.redraw
+	}
+
+	void draw_people {
+		double W = (double)C.width
+		double H = (double)C.height
+		C.set_color "#00000070"
+		C.fill_rectangle 0.0, 0.0, W, H
+		zone_add 0.0, 0.0, W, H, "outside", 0, ""
+		double Cw = W - 16.0 < 520.0 ? W - 16.0 : 520.0
+		double Ch = H - 24.0 < 640.0 ? H - 24.0 : 640.0
+		double X = (W - Cw) / 2.0
+		double Y = (H - Ch) / 2.0
+		Y = Y < 12.0 ? 12.0 : Y
+		look.card_at C, X, Y, Cw, Ch
+		zone_add X, Y, Cw, Ch, "card", 0, ""
+		double In = X + 24.0
+		double Iw = Cw - 48.0
+		double At = Y + 20.0
+		C.set_font bold(16)
+		C.set_color TEXT
+		C.write In, At, "People"
+		At += 36.0 * big
+		field In, At, Iw, "Your name", F_NAME, "Thomas"
+		At += 64.0 * big
+		// your color
+		C.set_font sans(12)
+		C.set_color SUBTEXT
+		C.write In, At, "Your color"
+		int Mine = person_at Me
+		list str Colors = events.person_colors
+		for i in Colors.length {
+			double Dx = In + 18.0 + (double)i * 40.0
+			C.set_color Colors[i]
+			C.fill_circle Dx, At + 36.0, 14.0
+			if Mine >= 0 && People[Mine].Color == Colors[i] {
+				C.set_color TEXT
+				C.set_line_width 2.5
+				C.circle Dx, At + 36.0, 18.0
+			}
+			zone_add Dx - 18.0, At + 18.0, 36.0, 36.0, "color", (int)i, ""
+		}
+		At += 72.0 * big
+		// the household: who's in it (each shown here or not)
+		C.set_font bold(13)
+		C.set_color TEXT
+		C.write In, At, shared ? "Your household" : "Just you, so far"
+		At += 28.0 * big
+		for i in People.length {
+			bool On = !Hidden.contains(People[i].Id)
+			C.set_color People[i].Color
+			if On {
+				C.fill_circle In + 10.0, At + 10.0, 8.0
+			} else {
+				C.set_line_width 2.0
+				C.circle In + 10.0, At + 10.0, 7.0
+			}
+			C.set_font sans(13)
+			C.set_color On ? TEXT : SUBTEXT
+			C.write In + 28.0, At + 1.0, People[i].Name + (People[i].Id == Me ? " (you)" : "") + (On ? "" : ": hidden here")
+			zone_add In, At - 4.0, Iw, 28.0 * big, "person", (int)i, ""
+			At += 30.0 * big
+		}
+		At += 12.0
+		// an invitation: made (its code, to give), or one taken (a code typed)
+		C.set_font sans(12)
+		C.set_color SUBTEXT
+		for Line in wrapped "A household's calendar is kept on your sync server, each person signed in to their own account there.", Iw {
+			C.write In, At, Line
+			At += 18.0 * big
+		}
+		At += 8.0
+		if InviteCode.length > 0 {
+			C.set_font sans(12)
+			C.set_color SUBTEXT
+			C.write In, At, "Give them this code (it works once, for two days): People, Join"
+			C.set_font bold(26)
+			C.set_color ACCENT
+			C.write In, At + 20.0, InviteCode
+			At += 70.0 * big
+		} else {
+			C.set_font bold(13)
+			double Bw = C.text_width("Invite someone") + 36.0
+			C.set_color ACCENT
+			C.fill_round_rectangle In, At, Bw, 36.0 * big, look.control_radius
+			C.set_color ON_ACCENT
+			C.write In + 18.0, At + 9.0 * big, "Invite someone"
+			zone_add In, At, Bw, 36.0 * big, "invite", 0, ""
+			At += 52.0 * big
+		}
+		if !shared {
+			field In, At, Iw - 100.0, "Or join theirs, with their code", F_CODE, "K7QM-4XPA-9TRD"
+			C.set_font bold(13)
+			C.set_color FIELD
+			C.fill_round_rectangle In + Iw - 88.0, At + 18.0, 88.0, 36.0, look.control_radius
+			C.set_color TEXT
+			look.write_centered C, In + Iw - 44.0, At + 27.0, "Join"
+			zone_add In + Iw - 88.0, At + 18.0, 88.0, 36.0, "join", 0, ""
+			At += 64.0 * big
+		} else {
+			C.set_font sans(13)
+			double Lw = C.text_width("Leave the household") + 32.0
+			C.set_color FIELD
+			C.fill_round_rectangle In, At, Lw, 36.0, look.control_radius
+			C.set_color "@danger"
+			C.write In + 16.0, At + 9.0, "Leave the household"
+			zone_add In, At, Lw, 36.0, "leave", 0, ""
+			At += 52.0
+		}
+		if SheetProblem.length > 0 || Syncing {
+			C.set_font sans(12)
+			C.set_color Syncing ? SUBTEXT.copy : "@danger"
+			C.write In, Y + Ch - 84.0, look.fitted(C, Syncing ? "Asking the sync server…" : SheetProblem, Iw)
+		}
+		// done
+		double Fy = Y + Ch - 56.0
+		C.set_font bold(13)
+		double Dw = C.text_width("Done") + 36.0
+		C.set_color ACCENT
+		C.fill_round_rectangle X + Cw - 24.0 - Dw, Fy, Dw, 36.0, look.control_radius
+		C.set_color ON_ACCENT
+		C.write X + Cw - 24.0 - Dw + 18.0, Fy + 9.0, "Done"
+		zone_add X + Cw - 24.0 - Dw, Fy, Dw, 36.0, "done", 0, ""
+	}
+
+	void click_sheet const str &What, int N {
+		if What == "outside" || What == "done" {
+			close_sheet
+		} else if What == "field" {
+			Field = N
+			Fresh = true
+		} else if What == "color" {
+			int P = person_at Me
+			list str Colors = events.person_colors
+			if P >= 0 {
+				People[P].Color = Colors[N].copy
+				People[P].Changed = events.now_seconds
+				events.save_people People
+				ChangedAt = gui.now_ms
+			}
+		} else if What == "person" {
+			str Id = People[N].Id.copy
+			if Hidden.contains Id {
+				list str Kept
+				for H in Hidden {
+					if H != Id {
+						Kept.add H.copy
+					}
+				}
+				Hidden = Kept
+			} else {
+				Hidden.add Id
+			}
+			life_keep_setting "hidden", Hidden.join(" ")
+		} else if What == "invite" {
+			start_task "invite", ""
+		} else if What == "join" {
+			if sync.plain_code(Typed[F_CODE]).length != 12 {
+				SheetProblem = "A code is twelve letters and numbers: K7QM-4XPA-9TRD"
+				return
+			}
+			str Code = Typed[F_CODE].copy
+			start_task "join", Code
+		} else if What == "leave" {
+			start_task "leave", ""
+		}
+	}
+
+	// the people card closed: your name kept, if it changed
+	void close_sheet {
+		Sheet = ""
+		Field = -1
+		int P = person_at Me
+		str Name = Typed[F_NAME].trim
+		if P >= 0 && Name.length > 0 && Name != People[P].Name {
+			People[P].Name = Name.copy
+			People[P].Changed = events.now_seconds
+			events.save_people People
+			ChangedAt = gui.now_ms
+		}
+	}
+
+	// Text in lines that fit W (in the font set)
+	list str wrapped const str &Text, double W {
+		list str Lines
+		str Now = ""
+		for Word in Text.split " " {
+			str Tried = Now.length > 0 ? Now + " " + Word : Word.copy
+			if Now.length > 0 && C.text_width(Tried) > W {
+				Lines.add Now.copy
+				Now = Word.copy
+			} else {
+				Now = Tried
+			}
+		}
+		if Now.length > 0 {
+			Lines.add Now
+		}
+		return Lines
 	}
 
 	// ---- the mouse
@@ -1104,6 +1831,20 @@ object life : gui.window {
 		int N = Zones[Z].N
 		str Day = Zones[Z].Day.copy
 		bool Twice = C.clicks >= 2
+		if Pop.length > 0 {
+			if What == "pop" {
+				pop_chosen N
+			} else {
+				Pop = ""
+			}
+			C.redraw
+			return
+		}
+		if Sheet.length > 0 {
+			click_sheet What, N
+			C.redraw
+			return
+		}
 		if Editing {
 			click_card What, N
 			C.redraw
@@ -1145,6 +1886,37 @@ object life : gui.window {
 		} else if What == "calendar" {
 			Calendars[N].Shown = !Calendars[N].Shown
 			life_keep_calendars Calendars
+		} else if What == "views" {
+			list str Items = {"Agenda", "Week", "Month"}
+			list str Keys = {"agenda", "week", "month"}
+			int On = 0
+			for i in 3 {
+				if View == Keys[i] {
+					On = (int)i
+				}
+			}
+			pop_up "views", Items, On
+		} else if What == "menu" {
+			list str Items = {"People…", "Holidays: " + holidays.place_words(Place), "New special day", "Sync now"}
+			pop_up "menu", Items, -1
+		} else if What == "people" {
+			open_people
+		} else if What == "places" {
+			choose_place
+		} else if What == "person" {
+			str Id = People[N].Id.copy
+			if Hidden.contains Id {
+				list str Kept
+				for H in Hidden {
+					if H != Id {
+						Kept.add H.copy
+					}
+				}
+				Hidden = Kept
+			} else {
+				Hidden.add Id
+			}
+			life_keep_setting "hidden", Hidden.join(" ")
 		}
 		C.redraw
 	}
@@ -1162,23 +1934,42 @@ object life : gui.window {
 		} else if What == "delete" {
 			delete_draft
 		} else if What == "repeats" {
+			list str Words
 			list str Kinds = {"", "daily", "weekdays", "weekly", "fortnightly", "monthly", "yearly"}
-			int At = 0
+			int On = 0
 			for i in Kinds.length {
+				Words.add events.repeat_words(Kinds[i])
 				if Kinds[i] == Draft.Repeats {
-					At = (int)i
+					On = (int)i
 				}
 			}
-			Draft.Repeats = Kinds[(At + 1) % (int)Kinds.length].copy
+			pop_up "repeats", Words, On
 		} else if What == "remind" {
+			list str Words
 			list int Kinds = {-1, 0, 5, 10, 15, 30, 60, 120, 1440}
-			int At = 0
+			int On = 0
 			for i in Kinds.length {
+				Words.add events.remind_words(Kinds[i])
 				if Kinds[i] == Draft.Remind {
-					At = (int)i
+					On = (int)i
 				}
 			}
-			Draft.Remind = Kinds[(At + 1) % (int)Kinds.length]
+			pop_up "remind", Words, On
+		} else if What == "kind" {
+			list str Words = {"Event", "Special day (a birthday, an anniversary: red, the whole day, every year)"}
+			pop_up "kind", Words, Draft.Kind == "day" ? 1 : 0
+		} else if What == "whose" {
+			list str Words
+			int On = 0
+			for i in People.length {
+				Words.add People[i].Name + (People[i].Id == Me ? " (you)" : "")
+				if People[i].Id == Draft.Person {
+					On = (int)i
+				}
+			}
+			pop_up "whose", Words, On
+		} else if What == "private" {
+			Draft.Private = !Draft.Private
 		} else if What == "all day" {
 			bool AllDay = Draft.Starts.length == 0 && Typed[F_STARTS].length == 0
 			if AllDay {
@@ -1214,6 +2005,29 @@ object life : gui.window {
 
 	void typed {
 		str K = key
+		if Pop.length > 0 {
+			if K == "escape" {
+				Pop = ""
+			}
+			C.redraw
+			return
+		}
+		if Sheet.length > 0 {
+			if K == "escape" {
+				close_sheet
+			} else if K == "enter" && Field == F_CODE {
+				click_sheet "join", 0
+			} else if K == "enter" {
+				close_sheet
+			} else if K == "tab" || K == "shift+tab" {
+				Field = Field == F_NAME && !shared ? F_CODE : F_NAME
+				Fresh = true
+			} else {
+				type_into K
+			}
+			C.redraw
+			return
+		}
 		if Editing {
 			typed_in_card K
 			C.redraw
@@ -1292,6 +2106,11 @@ object life : gui.window {
 			}
 			return
 		}
+		type_into K
+	}
+
+	// a key typed into the field being typed in
+	void type_into const str &K {
 		if Field < 0 {
 			return
 		}

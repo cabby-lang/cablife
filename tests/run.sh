@@ -38,11 +38,35 @@ grep -q '^saved Choir .* 19:00' "$WORK/out" || fail "the card: Choir, next frida
 grep -q '"title":"Choir"' "$EVENTS" || fail "Choir kept"
 ok "a new event on its card: what, the day and the time typed, saved"
 
+# menus that pop up: Repeats (at 440,250 on the card), Weekly (its fourth)
+run "key n; wait 50; $(keys 'Piano') press 1 440 250; wait 50; $(shot repeats-menu) press 1 500 420; wait 50; $(shot repeats-chosen) key enter; wait 100"
+grep -q '^chose repeats 3$' "$WORK/out" || fail "the Repeats menu: Weekly chosen"
+grep -q '"title":"Piano".*"repeats":"weekly"' "$EVENTS" || fail "Piano kept as weekly"
+ok "a menu that pops up for Repeats, its choice kept"
+
+# a special day (What it is: Special day): the whole day, every year, red
+run "key n; wait 50; $(keys 'Ada birthday') press 1 330 250; wait 50; press 1 340 340; wait 50; $(shot special-card) key enter; wait 100; $(shot special)"
+grep -q '^chose kind 1$' "$WORK/out" || fail "What it is: a special day chosen"
+grep -q '"title":"Ada birthday".*"repeats":"yearly"' "$EVENTS" || fail "a special day kept, every year"
+grep -q '"title":"Ada birthday".*"kind":"day"' "$EVENTS" || fail "a special day kept as one"
+ok "a special day: the whole day, every year"
+
+# all day: the switch beside the day (its time taken away, then given back)
+run "key n; wait 50; $(keys 'Recital') press 1 466 152; wait 50; $(shot allday-card) key enter; wait 100"
+grep -q '^saved Recital [0-9-]* *$' "$WORK/out" || fail "All day: Recital saved with no time"
+ok "all day: a switch on the card"
+
+# people: Manage (at the side), your name typed, kept
+run "press 1 196 489; wait 50; key ctrl+a; $(keys 'Thomas') $(shot people) key enter; wait 100"
+grep -q '"name":"Thomas"' "$XDG_DATA_HOME/cablife/people.json" || fail "your name kept ($(cat "$XDG_DATA_HOME/cablife/people.json" 2>/dev/null))"
+ok "people: your name, kept"
+
 # the views: week, agenda, month
 # on a phone (a pretend one: CABBY_GUI_PHONE): no side, the week as three
 # days, and a round + for a new event, at the foot (412 by 860: its middle
 # at 356, 804), its card fitting the screen
-CABBY_GUI_PHONE=412x860 run "$(shot phone-month) key w; wait 50; $(shot phone-week) press 1 356 804; wait 50; $(keys 'Lunch') $(shot phone-card) key enter; wait 100"
+CABBY_GUI_PHONE=412x860 run "$(shot phone-month) key w; wait 50; $(shot phone-week) key g; wait 50; $(shot phone-agenda) press 1 356 804; wait 50; $(keys 'Lunch') $(shot phone-card) key enter; wait 100; press 1 360 26; wait 50; $(shot phone-menu) press 1 300 72; wait 50; $(shot phone-people)"
+grep -q '^chose menu 0$' "$WORK/out" || fail "on a phone: the menu (at the bar's right), People…"
 grep -q '^saved Lunch' "$WORK/out" || fail "on a phone: the round + for a new event, saved"
 ok "on a phone: no side, three days in the week, a round + for a new event"
 
@@ -53,4 +77,62 @@ ok "the week, what's coming, and the month"
 run "press 1 80 427; wait 50"
 grep -q '^calendar Teaching .* no$' "$XDG_CONFIG_HOME/cablife/settings" || fail "Teaching hidden, and kept ($(cat "$XDG_CONFIG_HOME/cablife/settings" 2>/dev/null))"
 ok "a calendar hidden at the side, and kept so"
+# ---- a household: one home invites (People, Invite someone: its code),
+# the other joins with the code; an event made in the first is in the
+# second, and each one's name in the other's people. (The script's clock
+# is its own, moved on by its waits: the timers that sync; pauses are
+# real time, for the server to answer.) On a sync server
+# of Cabweb's own (CABWEB_SYNC: cabweb-sync), each home with an account
+# of its own there, in a keyring of its own (gnome-keyring)
+SYNCER=${CABWEB_SYNC:-}
+KEYRING=0
+if command -v gnome-keyring-daemon >/dev/null && command -v dbus-run-session >/dev/null; then
+	# (only if it starts here: in some containers, Arch's for one, it can't
+	# drop the capabilities it means to, and stops)
+	if echo -n test | HOME="$WORK" dbus-run-session -- gnome-keyring-daemon --unlock --components=secrets >/dev/null 2>&1; then
+		KEYRING=1
+	fi
+fi
+if [ -n "$SYNCER" ] && [ -x "$SYNCER" ] && [ $KEYRING = 1 ]; then
+	S=$WORK/server
+	PORT=$((20000 + $(od -An -N2 -tu2 /dev/urandom | tr -d ' ') % 20000))
+	"$SYNCER" serve --here --port "$PORT" --folder "$S" >"$WORK/server.out" 2>&1 &
+	SERVER=$!
+	trap 'kill $SERVER 2>/dev/null; rm -rf "$WORK"' EXIT
+	sleep 0.5
+	printf 'use secrets\n\nint main {\n\tprintln secrets.make_key\n}\n' >"$WORK/key.cby"
+	# (a home: its own HOME, its keyring unlocked as each run starts)
+	in_home() {
+		H=$1; shift
+		env HOME="$H" XDG_CONFIG_HOME="$H/.config" XDG_DATA_HOME="$H/.local/share" dbus-run-session -- \
+			sh -c 'echo -n test | gnome-keyring-daemon --unlock --components=secrets >/dev/null; exec "$@"' sh "$@"
+	}
+	for Who in thomas wife; do
+		mkdir -p "$WORK/$Who"
+		Token=$("$SYNCER" new-account --folder "$S" | sed -n 3p | tr -d ' ')
+		in_home "$WORK/$Who" cabby "$HERE/seed_sync.cby" "http://localhost:$PORT" "$Token" "$(cabby "$WORK/key.cby")" || fail "seeding $Who's sync"
+	done
+	life_in() { Who=$1; shift; CABBY_GUI_SCRIPT="wait 200; $1 close" in_home "$WORK/$Who" timeout 90 "$LIFE" >"$WORK/out" 2>&1 || fail "the window, $Who's: $1"; }
+	# Thomas: his name, then an invitation (Manage, Invite someone)
+	life_in thomas "wait 2100; pause 2000; wait 100; press 1 196 489; wait 50; key ctrl+a; $(keys 'Thomas') press 1 370 382; pause 2500; wait 100; $(shot invited) key escape; wait 50;"
+	cp "$WORK/out" "$WORK/invite.out"
+	Code=$(sed -n 's/^household invite \([A-Z0-9-]*\)$/\1/p' "$WORK/out")
+	[ -n "$Code" ] || fail "an invitation made: its code"
+	# his wife: her name, the code typed, Join
+	life_in wife "wait 2100; pause 2000; wait 100; press 1 196 489; wait 50; key ctrl+a; $(keys 'Ada') press 1 488 456; wait 50; $(keys "$Code") press 1 729 452; pause 2500; wait 100; $(shot joined) key escape; pause 2500; wait 100;"
+	grep -q '^household join ok$' "$WORK/out" || fail "joined with the code ($Code)"
+	ok "a household: an invitation made, and taken with its code"
+	# Thomas makes an event; it's in hers
+	life_in thomas "wait 2100; pause 2000; wait 100; key a; $(keys 'Family dinner tomorrow 6pm') key enter; wait 4500; pause 2500; wait 100;"
+	cp "$WORK/out" "$WORK/thomas.out"
+	life_in wife "wait 2100; pause 3000; wait 100; $(shot household-month)"
+	grep -q '"title":"Family dinner"' "$WORK/wife/.local/share/cablife/events.json" || fail "Thomas's event, in his wife's calendar ($(cat "$WORK/invite.out" "$WORK/thomas.out"))"
+	grep -q '"name":"Thomas"' "$WORK/wife/.local/share/cablife/people.json" || fail "Thomas, in his wife's people"
+	grep -q '^shown 2[0-9-]* Family dinner$' "$WORK/out" || fail "Thomas's event, shown in hers"
+	[ "$(grep -o '"color":"[^"]*"' "$WORK/wife/.local/share/cablife/people.json" | sort -u | wc -l)" = 2 ] || fail "a color each ($(cat "$WORK/wife/.local/share/cablife/people.json"))"
+	! grep -rq "Family dinner" "$S" || fail "the server can read the household's events"
+	ok "an event made in one home is in the other's; each one's people; the server can't read them"
+else
+	echo "(a household skipped: it needs CABWEB_SYNC, cabweb-sync, and a gnome-keyring that starts here)"
+fi
 echo "all passed"

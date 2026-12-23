@@ -1,0 +1,133 @@
+// holidays.cby -- the public holidays where you are (shown in red, in
+// nobody's way), and a few days that aren't holidays but are marked
+// (Mother's Day, Christmas Eve...). For now: Australia's, New South Wales'
+// or the whole country's; more places, chosen or worked out from where
+// the computer is, to come.
+
+use dates
+use local events
+
+// a holiday: its name and its day ("2026-12-25"); Off: a day off (a public
+// holiday), or only marked
+struct holiday {
+	str Name
+	str Day
+	bool Off
+}
+
+// where: "AU-NSW", "AU", or "none"
+list str holidays.places {
+	list str All = {"AU-NSW", "AU", "none"}
+	return All
+}
+
+str holidays.place_words const str &Place {
+	if Place == "AU-NSW" {
+		return "New South Wales"
+	} else if Place == "AU" {
+		return "Australia (the whole country's)"
+	}
+	return "None"
+}
+
+// Easter Sunday of a year (the Gregorian calendar's, as the West keeps it)
+date holidays.easter long Year {
+	long A = Year % 19
+	long B = Year / 100
+	long C = Year % 100
+	long D = B / 4
+	long E = B % 4
+	long F = (B + 8) / 25
+	long G = (B - F + 1) / 3
+	long H = (19 * A + B - D - G + 15) % 30
+	long I = C / 4
+	long K = C % 4
+	long L = (32 + 2 * E + 2 * I - H - K) % 7
+	long M = (A + 11 * H + 22 * L) / 451
+	long Month = (H + L - 7 * M + 114) / 31
+	long Day = (H + L - 7 * M + 114) % 31 + 1
+	return events.day holidays.day_of(Year, Month, Day)
+}
+
+str holidays.day_of long Year, long Month, long Day {
+	str M = Month.text
+	str D = Day.text
+	return Year.text + "-" + (M.length < 2 ? "0" + M : M) + "-" + (D.length < 2 ? "0" + D : D)
+}
+
+// the Nth Monday (or another weekday) of a month: N 1 is the first
+date holidays.nth weekday Which, long N, long Year, long Month {
+	date D = events.day holidays.day_of(Year, Month, 1)
+	while D.weekday != Which {
+		D = D + 1
+	}
+	return D + (N - 1) * 7
+}
+
+void holidays.add list holiday &All, const str &Name, date D, bool Off {
+	All.add holiday{.Name = Name.copy, .Day = events.day_text(D), .Off = Off}
+}
+
+// a holiday that falls on a weekend: the Monday after is one too (New
+// Year's Day, Australia Day)
+void holidays.add_moving list holiday &All, const str &Name, date D {
+	holidays.add All, Name, D, true
+	if D.weekday == SATURDAY {
+		holidays.add All, Name + " (the day off)", D + 2, true
+	} else if D.weekday == SUNDAY {
+		holidays.add All, Name + " (the day off)", D + 1, true
+	}
+}
+
+// a year's holidays, where
+list holiday holidays.in_year long Year, const str &Place {
+	list holiday All
+	if Place != "AU" && Place != "AU-NSW" {
+		return All
+	}
+	bool Nsw = Place == "AU-NSW"
+	holidays.add_moving All, "New Year's Day", events.day(holidays.day_of(Year, 1, 1))
+	holidays.add_moving All, "Australia Day", events.day(holidays.day_of(Year, 1, 26))
+	date Easter = holidays.easter Year
+	holidays.add All, "Good Friday", Easter - 2, true
+	if Nsw {
+		holidays.add All, "Easter Saturday", Easter - 1, true
+		holidays.add All, "Easter Sunday", Easter, true
+	}
+	holidays.add All, "Easter Monday", Easter + 1, true
+	holidays.add All, "Anzac Day", events.day(holidays.day_of(Year, 4, 25)), true
+	if Nsw {
+		holidays.add All, "King's Birthday", holidays.nth(MONDAY, 2, Year, 6), true
+		holidays.add All, "Labour Day", holidays.nth(MONDAY, 1, Year, 10), true
+	}
+	// Christmas and Boxing Day: on a weekend, days off after
+	date Christmas = events.day holidays.day_of(Year, 12, 25)
+	holidays.add All, "Christmas Eve", Christmas - 1, false
+	holidays.add All, "Christmas Day", Christmas, true
+	holidays.add All, "Boxing Day", Christmas + 1, true
+	if Christmas.weekday == SATURDAY {
+		holidays.add All, "Christmas Day (the day off)", Christmas + 2, true
+		holidays.add All, "Boxing Day (the day off)", Christmas + 3, true
+	} else if Christmas.weekday == SUNDAY {
+		holidays.add All, "Christmas Day (the day off)", Christmas + 2, true
+	} else if Christmas.weekday == FRIDAY {
+		holidays.add All, "Boxing Day (the day off)", Christmas + 3, true
+	}
+	holidays.add All, "New Year's Eve", events.day(holidays.day_of(Year, 12, 31)), false
+	// marked, not days off
+	holidays.add All, "Mother's Day", holidays.nth(SUNDAY, 2, Year, 5), false
+	holidays.add All, "Father's Day", holidays.nth(SUNDAY, 1, Year, 9), false
+	holidays.add All, "Valentine's Day", events.day(holidays.day_of(Year, 2, 14)), false
+	return All
+}
+
+// a day's holidays, where (those of the years round it, kept by the caller)
+list holiday holidays.on const list holiday &Known, const str &Day {
+	list holiday Out
+	for H in Known {
+		if H.Day == Day {
+			Out.add H.copy
+		}
+	}
+	return Out
+}
