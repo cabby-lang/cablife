@@ -6,6 +6,8 @@
 #                   by a script with no screen
 #   make install    into $(PREFIX)/bin, with a .desktop file
 #   make uninstall  takes them out again
+#   make apk        cablife.apk, an Android app (Cabby's android/README.md
+#                   says what that needs)
 #
 # Needs Cabby 1.110.0 or newer. It syncs through Cabweb's sync server
 # (cabweb-sync, from Cabweb's pull request that adds cablife), where Cabweb
@@ -19,6 +21,9 @@ all: cablife
 
 cablife: $(SOURCES)
 	$(CABBY) -c src/cablife.cby -o $@
+
+apk: $(SOURCES)
+	$(CABBY) -c src/cablife.cby --android --app-name CabLife --app-id org.cabby.cablife -o cablife.apk
 
 check:
 	$(CABBY) --check src/cablife.cby
@@ -37,4 +42,4 @@ uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/bin/cablife $(DESTDIR)$(PREFIX)/share/applications/cablife.desktop \
 		$(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/cablife.svg
 
-.PHONY: all check test install uninstall
+.PHONY: all apk check test install uninstall

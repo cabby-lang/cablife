@@ -40,6 +40,16 @@ make test           # its tests (tests/run.sh)
 sudo make install   # with a .desktop file (sudo make uninstall takes it out again)
 ```
 
+### On Android
+
+`make apk` makes `cablife.apk`: CabLife on a phone, syncing with your
+server as it does on your computers (sign in to Cabweb's sync from it as
+you would there). Its typing brings up the phone's keyboard. Reminders
+come while it's open; with it closed, a phone has nothing to run
+`cablife --remind` for it yet. It needs Cabby with Android's runtime built
+(Cabby's `android/README.md`). CI builds it and adds an event in
+Android's emulator.
+
 ## Still to come
 
 - calendars added and coloured in the window (for now, in its settings);
