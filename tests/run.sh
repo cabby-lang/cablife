@@ -73,6 +73,14 @@ grep -q "^alarm $Id Practice" "$WORK/out" && grep -q "^alarm snoozed$" "$WORK/ou
 ls "$XDG_DATA_HOME"/alarms/ | grep -q '_snooze' || fail "snoozed: set again ($(ls "$XDG_DATA_HOME/alarms"))"
 ok "an alarm: set for its reminder's time, rung (as on a phone), snoozed"
 
+# on a phone, the week: its > (an hour scrolled above the grid took its
+# click), and the menu; a finger drawn up the month, the next month
+CABBY_GUI_PHONE=412x860 run "key w; wait 50; pan 1 0 -300; wait 50; press 1 150 26; wait 50; press 1 360 26; wait 50; key escape; key m; wait 50; pan 1 0 -200; wait 50"
+grep -q '^zone forward$' "$WORK/out" && grep -q '^showing ' "$WORK/out" || fail "on a phone: the week's >, the next three days ($(grep -E 'zone|showing' "$WORK/out" | head -5))"
+grep -q '^zone menu$' "$WORK/out" || fail "on a phone: the week's menu"
+grep -q "^showing $(date -d "$(date +%Y-%m-15) +1 month" +%B) " "$WORK/out" || fail "on a phone: a finger drawn up the month: the next"
+ok "on a phone: the week's > and menu (with its hours scrolled), and a swipe to the next month"
+
 # the views: week, agenda, month
 # on a phone (a pretend one: CABBY_GUI_PHONE): no side, the week as three
 # days, and a round + for a new event, at the foot (412 by 860: its middle

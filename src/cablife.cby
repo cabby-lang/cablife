@@ -120,6 +120,9 @@ object life : gui.window {
 		C = add_canvas 0, 0
 		C.on_draw draw
 		C.on_click clicked
+		// (a finger: drawn up or down, the week's hours scroll, the month's
+		// change, what's coming moves on; across, the week or month changes)
+		C.on_pan panned
 		C.on_wheel wheeled
 		C.on_mouse_move moved
 		on_key typed
@@ -176,6 +179,54 @@ object life : gui.window {
 			Focus = Focus + (long)((narrow ? 3 : 7) * Steps)
 		} else {
 			Focus = Focus + (long)(30 * Steps)
+		}
+		if Tells {
+			println "showing", heading
+		}
+		C.redraw
+	}
+
+	double PanX
+	double PanY
+	long PanStepAt = -1000000   // (a month or week moved by a swipe: the rest of it, and its fling, not another)
+
+	void panned {
+		if Editing || Sheet.length > 0 || Pop.length > 0 || AlarmId.length > 0 {
+			return
+		}
+		double Dx = C.pan_dx
+		double Dy = C.pan_dy
+		long Now = gui.now_ms
+		bool Resting = Now - PanStepAt < 500
+		if View == "week" {
+			WeekScroll -= Dy
+			PanX = Resting ? 0.0 : PanX + Dx
+		} else if View == "month" {
+			PanX = Resting ? 0.0 : PanX + Dx
+			PanY = Resting ? 0.0 : PanY + Dy
+			if PanY < -140.0 || PanY > 140.0 {
+				go_by PanY < 0.0 ? 1 : -1
+				PanY = 0.0
+				PanX = 0.0
+				PanStepAt = Now
+			}
+		} else {
+			// (what's coming: a day on, or back, for each so far up or down)
+			PanY += Dy
+			while PanY < -60.0 {
+				Focus = Focus + 1
+				PanY += 60.0
+			}
+			while PanY > 60.0 {
+				Focus = Focus - 1
+				PanY -= 60.0
+			}
+		}
+		if View != "agenda" && (PanX < -120.0 || PanX > 120.0) {
+			go_by PanX < 0.0 ? 1 : -1
+			PanX = 0.0
+			PanY = 0.0
+			PanStepAt = Now
 		}
 		C.redraw
 	}
@@ -1273,9 +1324,15 @@ object life : gui.window {
 			C.set_color BORDER
 			C.fill_rectangle Cx, Gy, 1.0, Gh
 			// (a click on an hour: a new event then, on a double click)
+			// (only where it shows: an hour scrolled above the grid, or below
+			// it, would take the bar's clicks, or the + button's)
 			for h in 24 {
 				double Sy = Gy + HOUR * (double)h - WeekScroll
-				zone_add Cx, Sy, Cw, HOUR, "hour", (int)h, events.day_text(D)
+				double Top = Sy < Gy ? Gy : Sy
+				double Bottom = Sy + HOUR > Gy + Gh ? Gy + Gh : Sy + HOUR
+				if Bottom > Top {
+					zone_add Cx, Top, Cw, Bottom - Top, "hour", (int)h, events.day_text(D)
+				}
 			}
 			if D == Today {
 				// (the time now: a line across today)
@@ -1312,7 +1369,12 @@ object life : gui.window {
 					str Fw = look.fitted C, When, Cw - 20.0
 					C.write Cx + 12.0, By + 20.0, Fw
 				}
-				zone_add Cx + 3.0, By, Cw - 6.0, Bh, "event", I, events.day_text(D)
+				// (only where it shows, as the hours)
+				double Zt = By < Gy ? Gy : By
+				double Zb = By + Bh > Gy + Gh ? Gy + Gh : By + Bh
+				if Zb > Zt {
+					zone_add Cx + 3.0, Zt, Cw - 6.0, Zb - Zt, "event", I, events.day_text(D)
+				}
 			}
 		}
 		C.unclip
@@ -1927,6 +1989,9 @@ object life : gui.window {
 
 	void clicked {
 		int Z = zone_at((double)C.mouse_x, (double)C.mouse_y)
+		if Tells && Z >= 0 {
+			println "zone", Zones[Z].What
+		}
 		if Z < 0 {
 			return
 		}
