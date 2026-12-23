@@ -33,8 +33,14 @@ jobs:
         run: make check
       - name: Build
         run: make
+      - name: Build Cabweb's sync server (for a household's test)
+        run: |
+          # (Cabweb's branch of the same name, if there is one: one that knows households)
+          git clone --depth 1 --branch "${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}" https://github.com/cabby-lang/cabweb /opt/cabweb ||
+            git clone --depth 1 https://github.com/cabby-lang/cabweb /opt/cabweb
+          make -C /opt/cabweb cabweb-sync
       - name: Test
-        run: make test
+        run: CABWEB_SYNC=/opt/cabweb/cabweb-sync make test
 
   android:
     # CabLife as an Android app (make apk), run in Android's emulator; the
