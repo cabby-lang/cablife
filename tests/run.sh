@@ -85,7 +85,15 @@ ok "a calendar hidden at the side, and kept so"
 # of Cabweb's own (CABWEB_SYNC: cabweb-sync), each home with an account
 # of its own there, in a keyring of its own (gnome-keyring)
 SYNCER=${CABWEB_SYNC:-}
-if [ -n "$SYNCER" ] && [ -x "$SYNCER" ] && command -v gnome-keyring-daemon >/dev/null && command -v dbus-run-session >/dev/null; then
+KEYRING=0
+if command -v gnome-keyring-daemon >/dev/null && command -v dbus-run-session >/dev/null; then
+	# (only if it starts here: in some containers, Arch's for one, it can't
+	# drop the capabilities it means to, and stops)
+	if echo -n test | HOME="$WORK" dbus-run-session -- gnome-keyring-daemon --unlock --components=secrets >/dev/null 2>&1; then
+		KEYRING=1
+	fi
+fi
+if [ -n "$SYNCER" ] && [ -x "$SYNCER" ] && [ $KEYRING = 1 ]; then
 	S=$WORK/server
 	PORT=$((20000 + $(od -An -N2 -tu2 /dev/urandom | tr -d ' ') % 20000))
 	"$SYNCER" serve --here --port "$PORT" --folder "$S" >"$WORK/server.out" 2>&1 &
@@ -125,6 +133,6 @@ if [ -n "$SYNCER" ] && [ -x "$SYNCER" ] && command -v gnome-keyring-daemon >/dev
 	! grep -rq "Family dinner" "$S" || fail "the server can read the household's events"
 	ok "an event made in one home is in the other's; each one's people; the server can't read them"
 else
-	echo "(a household skipped: it needs CABWEB_SYNC, cabweb-sync, and gnome-keyring)"
+	echo "(a household skipped: it needs CABWEB_SYNC, cabweb-sync, and a gnome-keyring that starts here)"
 fi
 echo "all passed"
