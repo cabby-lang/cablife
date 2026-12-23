@@ -89,6 +89,8 @@ object life : gui.window {
 	str Note
 	long NoteAt
 	bool Tells               // $CABLIFE_TELL: what it does, printed (for its tests)
+	str AlarmId              // an alarm ringing (a phone's: the app opened by it), its id
+	str AlarmTitle
 	bool Typing              // something being typed in (a phone's keyboard shown for it)
 	// people: you, and your household's (each their color)
 	list person People
@@ -141,6 +143,12 @@ object life : gui.window {
 			}
 		}
 		meet_myself
+		// (the next week's alarms set: a phone forgets them as it starts again)
+		alarms_again
+		// (a test's: an alarm ringing, as a phone's app is opened by one)
+		if shell.has "CABLIFE_TEST_RINGING" {
+			ringing shell.get("CABLIFE_TEST_RINGING")
+		}
 		Reminded = remind.said
 		for i in FIELDS {
 			Typed.add ""
@@ -314,7 +322,13 @@ object life : gui.window {
 		}
 		events.save Events
 		ChangedAt = gui.now_ms
+		alarms_again
 		C.redraw
+	}
+
+	// the alarms of the next week set (again), as the events are now
+	void alarms_again {
+		remind.set_alarms Events, Me
 	}
 
 	// ---- adding quickly: "Lesson with Ada tue 4pm", "Dentist 3 Jan 10:30",
@@ -452,6 +466,7 @@ object life : gui.window {
 				list event Theirs = Sync.Merged.copy
 				events.merge Events, Theirs
 				events.save Events
+				alarms_again
 			}
 			list person Folk = Sync.MergedPeople.copy
 			if events.merge_people People, Folk {
@@ -520,6 +535,80 @@ object life : gui.window {
 		if Ticks % 40 == 1 {
 			remind
 		}
+		// (a phone's alarm, rung: the app opened by it, or told as it runs)
+		if AlarmId.length == 0 {
+			str Rang = desktop.alarm_ringing
+			if Rang.length > 0 {
+				ringing Rang
+			}
+		}
+	}
+
+	// ---- an alarm ringing (a phone's): its card over the rest, Stop or
+	// Snooze (five minutes: an alarm of its own, "ID+snooze")
+
+	void ringing const str &Id {
+		AlarmId = Id.copy
+		str Base = Id.ends_with("+snooze") ? Id[0 to Id.length - 8] : Id.copy
+		long At = Base.find "@"
+		str EventId = At > 0 ? Base[0 to At - 1] : Base.copy
+		AlarmTitle = "Alarm"
+		for E in Events {
+			if E.Id == EventId {
+				AlarmTitle = E.Title + (E.Starts.length > 0 ? " · " + events.shown_time(E.Starts, Clock24) : "")
+			}
+		}
+		Editing = false
+		Sheet = ""
+		Pop = ""
+		if Tells {
+			println "alarm", Id, AlarmTitle
+		}
+		C.redraw
+	}
+
+	void alarm_answered bool Snooze {
+		desktop.stop_alarm
+		if Snooze {
+			str Base = AlarmId.ends_with("+snooze") ? AlarmId[0 to AlarmId.length - 8] : AlarmId.copy
+			desktop.set_alarm Base + "+snooze", (long)time.now / 1000000000 + 300, AlarmTitle
+		}
+		if Tells {
+			println Snooze ? "alarm snoozed" : "alarm stopped"
+		}
+		AlarmId = ""
+		C.redraw
+	}
+
+	void draw_ringing {
+		double W = (double)C.width
+		double H = (double)C.height
+		C.set_color "#000000b0"
+		C.fill_rectangle 0.0, 0.0, W, H
+		zone_add 0.0, 0.0, W, H, "outside", 0, ""
+		double Cw = W - 32.0 < 440.0 ? W - 32.0 : 440.0
+		double Ch = 260.0 * big
+		double X = (W - Cw) / 2.0
+		double Y = (H - Ch) / 2.0
+		look.card_edged C, X, Y, Cw, Ch, "@warm"
+		look.icon C, "bell", X + Cw / 2.0 - 24.0, Y + 24.0, 48.0, "@warm"
+		C.set_font bold(20)
+		C.set_color TEXT
+		str Fitted = look.fitted C, AlarmTitle, Cw - 40.0
+		double Ty = Y + 88.0 * big
+		look.write_centered C, X + Cw / 2.0, Ty, Fitted
+		C.set_font sans(14)
+		C.set_color SUBTEXT
+		str Now = dates.time_now.format Clock24 ? "HH:mm" : "h:mm am/pm"
+		double Ny = Y + 124.0 * big
+		look.write_centered C, X + Cw / 2.0, Ny, Now
+		double Bw = (Cw - 60.0) / 2.0
+		double By = Y + Ch - 76.0 * big
+		C.set_font bold(15)
+		look.button C, X + 20.0, By, Bw, "Stop", "@warm", ON_ACCENT
+		zone_add X + 20.0, By, Bw, 40.0 * big, "alarm stop", 0, ""
+		look.button C, X + 40.0 + Bw, By, Bw, "Snooze 5 min", FIELD, TEXT
+		zone_add X + 40.0 + Bw, By, Bw, 40.0 * big, "alarm snooze", 0, ""
 	}
 
 	void remind {
@@ -732,6 +821,9 @@ object life : gui.window {
 		}
 		if Sheet == "people" {
 			draw_people
+		}
+		if AlarmId.length > 0 {
+			draw_ringing
 		}
 		if Pop.length > 0 {
 			draw_pop
@@ -1401,6 +1493,17 @@ object life : gui.window {
 		}
 		choice Rx, At, "Reminder", RemWords, "remind"
 		At += 64.0 * big
+		// an alarm: more than a notification (rung, Stop or Snooze)
+		look.switch C, In, At + 2.0, Draft.Alarm
+		C.set_font sans(13)
+		C.set_color Draft.Alarm ? ACCENT : TEXT
+		C.write In + 46.0, At + 2.0, "Alarm"
+		C.set_font sans(11)
+		C.set_color SUBTEXT
+		str AlarmSays = !desktop.alarms_ring ? "Alarms ring with Cabpatch's bar (cabbar), which isn't running" : (Draft.Remind > 0 ? "Rung " + events.remind_words(Draft.Remind).lower + ", Stop or Snooze" : "Rung as it starts, Stop or Snooze")
+		C.write In + 104.0, At + 4.0, look.fitted(C, AlarmSays, Iw - 110.0)
+		zone_add In, At - 4.0, Iw, 30.0, "alarm", 0, ""
+		At += 40.0 * big
 		if Draft.Repeats.length > 0 {
 			field In, At, Iw / 2.0, "Until (empty: for ever)", F_UNTIL, "for ever"
 			At += 64.0 * big
@@ -1831,6 +1934,12 @@ object life : gui.window {
 		int N = Zones[Z].N
 		str Day = Zones[Z].Day.copy
 		bool Twice = C.clicks >= 2
+		if AlarmId.length > 0 {
+			if What == "alarm stop" || What == "alarm snooze" {
+				alarm_answered What == "alarm snooze"
+			}
+			return
+		}
 		if Pop.length > 0 {
 			if What == "pop" {
 				pop_chosen N
@@ -1970,6 +2079,8 @@ object life : gui.window {
 			pop_up "whose", Words, On
 		} else if What == "private" {
 			Draft.Private = !Draft.Private
+		} else if What == "alarm" {
+			Draft.Alarm = !Draft.Alarm
 		} else if What == "all day" {
 			bool AllDay = Draft.Starts.length == 0 && Typed[F_STARTS].length == 0
 			if AllDay {

@@ -28,6 +28,7 @@ struct event {
 	str Kind         // "": an event; "day": a special day (a birthday, an anniversary): red, the whole day, in nobody's way
 	str Person       // whose it is (a person's id): their color, in a household
 	bool Private     // kept to its person's own account, not the household's
+	bool Alarm       // an alarm, rung at its reminder's time (or as it starts), more than a notification
 	long Changed     // when it was last changed: seconds since 1970
 	bool Gone        // removed (kept so syncing knows)
 }
@@ -88,6 +89,7 @@ json events.to_json const event &E {
 	J["kind"] = E.Kind.copy
 	J["person"] = E.Person.copy
 	J["private"] = E.Private
+	J["alarm"] = E.Alarm
 	J["changed"] = E.Changed
 	J["gone"] = E.Gone
 	return J
@@ -110,6 +112,7 @@ event events.from_json const json &J {
 	E.Kind = J["kind"].str_or ""
 	E.Person = J["person"].str_or ""
 	E.Private = J["private"].bool_or false
+	E.Alarm = J["alarm"].bool_or false
 	E.Changed = J["changed"].long_or 0
 	E.Gone = J["gone"].bool_or false
 	return E
