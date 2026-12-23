@@ -83,6 +83,7 @@ object life : gui.window {
 	str Note
 	long NoteAt
 	bool Tells               // $CABLIFE_TELL: what it does, printed (for its tests)
+	bool Typing              // something being typed in (a phone's keyboard shown for it)
 
 	void build {
 		set_title "CabLife"
@@ -361,6 +362,12 @@ object life : gui.window {
 	// ---- reminders
 
 	void tick {
+		// (typed into: the quick add, or a field of the card; on a phone, its keyboard)
+		bool Now = Adding || (Editing && Field >= 0)
+		if Now != Typing {
+			Typing = Now
+			C.set_typing Now
+		}
 		Ticks++
 		if NoteAt > 0 && gui.now_ms - NoteAt > 3500 {
 			Note = ""
