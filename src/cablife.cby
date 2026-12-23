@@ -17,7 +17,7 @@ use shell
 use desktop
 use directories
 use json
-use local look
+use look
 use local events
 use local sync
 use local remind
