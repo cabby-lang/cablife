@@ -39,6 +39,13 @@ grep -q '"title":"Choir"' "$EVENTS" || fail "Choir kept"
 ok "a new event on its card: what, the day and the time typed, saved"
 
 # the views: week, agenda, month
+# on a phone (a pretend one: CABBY_GUI_PHONE): no side, the week as three
+# days, and a round + for a new event, at the foot (412 by 860: its middle
+# at 356, 804), its card fitting the screen
+CABBY_GUI_PHONE=412x860 run "$(shot phone-month) key w; wait 50; $(shot phone-week) press 1 356 804; wait 50; $(keys 'Lunch') $(shot phone-card) key enter; wait 100"
+grep -q '^saved Lunch' "$WORK/out" || fail "on a phone: the round + for a new event, saved"
+ok "on a phone: no side, three days in the week, a round + for a new event"
+
 run "key w; wait 50; $(shot week) key g; wait 50; $(shot agenda) key m; wait 50"
 ok "the week, what's coming, and the month"
 

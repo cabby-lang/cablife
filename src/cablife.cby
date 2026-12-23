@@ -123,11 +123,16 @@ object life : gui.window {
 
 	// ---- moving about
 
+	// a phone's width (or a narrow window): no side, the week as three days
+	bool narrow {
+		return C.width < 700
+	}
+
 	void go_by int Steps {
 		if View == "month" {
 			Focus = Focus.add_months Steps
 		} else if View == "week" {
-			Focus = Focus + (long)(7 * Steps)
+			Focus = Focus + (long)((narrow ? 3 : 7) * Steps)
 		} else {
 			Focus = Focus + (long)(30 * Steps)
 		}
@@ -428,13 +433,24 @@ object life : gui.window {
 		Zones.clear
 		C.fill_with look.window_fill
 		draw_bar
-		draw_side
-		double X0 = (double)(SIDE + look.gap_px)
+		bool Thin = narrow
+		if !Thin {
+			draw_side
+		}
+		double X0 = Thin ? 0.0 : (double)(SIDE + look.gap_px)
 		double Y0 = (double)(TOP + look.gap_px)
 		double W = (double)C.width - X0
 		double H = (double)C.height - Y0
 		str E = edge
 		look.card_edged C, X0, Y0, W, H, E
+		// (narrow: the heading, that the bar has no room for, at the card's top)
+		if Thin {
+			C.set_font "Sans Bold 15"
+			C.set_color TEXT
+			C.write X0 + 16.0, Y0 + 12.0, heading
+			Y0 += 36.0
+			H -= 36.0
+		}
 		C.clip X0 + 1.0, Y0 + 1.0, W - 2.0, H - 2.0
 		if View == "week" {
 			draw_week X0, Y0, W, H
@@ -445,6 +461,17 @@ object life : gui.window {
 		}
 		C.unclip
 		draw_note X0, Y0, W, H
+		// (narrow: a new event's button, round, at the foot, for a thumb)
+		if Thin && !Editing {
+			double Bx = X0 + W - 72.0
+			double By = Y0 + H - 72.0
+			C.set_color ACCENT
+			C.fill_circle Bx + 28.0, By + 28.0, 28.0
+			C.set_color ON_ACCENT
+			C.set_line_width 3.0
+			C.path Bx + 16.0, By + 16.0, 1.0, "M12 5v14M5 12h14"
+			zone_add Bx, By, 56.0, 56.0, "new", 0, ""
+		}
 		if Editing {
 			draw_card
 		}
@@ -480,10 +507,13 @@ object life : gui.window {
 		button 8.0, Y, "left", "back"
 		double Tw = chip 48.0, Y, "Today", "today", 0, false
 		button 56.0 + Tw, Y, "right", "forward"
-		C.set_font "Sans Bold 15"
-		C.set_color TEXT
-		str Heading = heading
-		C.write 104.0 + Tw, Y + 8.0, Heading
+		bool Thin = narrow
+		str Heading = Thin ? "" : heading
+		if !Thin {
+			C.set_font "Sans Bold 15"
+			C.set_color TEXT
+			C.write 104.0 + Tw, Y + 8.0, Heading
+		}
 		double R = W - 8.0
 		// the views, on the right
 		list str Names = {"Agenda", "Week", "Month"}
@@ -504,7 +534,7 @@ object life : gui.window {
 			Aw -= Left - Ax
 			Ax = Left
 		}
-		if Aw > 120.0 {
+		if Aw > 120.0 && !Thin {
 			C.set_color FIELD
 			C.fill_round_rectangle Ax, Y, Aw, 36.0, look.control_radius
 			if Adding {
@@ -530,8 +560,8 @@ object life : gui.window {
 
 	str heading {
 		if View == "week" {
-			date M = monday Focus
-			date S = M + 6
+			date M = narrow ? Focus : monday(Focus)
+			date S = M + (narrow ? 2 : 6)
 			if M.month_number == S.month_number {
 				return M.format("d") + " – " + S.format("d mmmm yyyy")
 			}
@@ -718,12 +748,14 @@ object life : gui.window {
 
 	void draw_week double X0, double Y0, double W, double H {
 		double Hours = 56.0
-		date M = monday Focus
-		double Cw = (W - Hours - 12.0) / 7.0
+		// (narrow: three days, from the one in focus)
+		int Days = narrow ? 3 : 7
+		date M = narrow ? Focus : monday(Focus)
+		double Cw = (W - Hours - 12.0) / (double)Days
 		date Today = dates.today
 		// the days along the top, and their whole-day events under them
 		int MostAllDay = 0
-		for i in 7 {
+		for i in Days {
 			date D = M + (long)i
 			int N = 0
 			for H2 in events.on_day Events, Calendars, D {
@@ -734,7 +766,7 @@ object life : gui.window {
 			MostAllDay = N > MostAllDay ? N : MostAllDay
 		}
 		double Head = 48.0 + 22.0 * (double)MostAllDay
-		for i in 7 {
+		for i in Days {
 			date D = M + (long)i
 			double Cx = X0 + Hours + Cw * (double)i
 			C.set_font "Sans 12"
@@ -783,7 +815,7 @@ object life : gui.window {
 				C.write X0 + Hours - 8.0 - C.text_width(Ht), Ly - 7.0, Ht
 			}
 		}
-		for i in 7 {
+		for i in Days {
 			date D = M + (long)i
 			double Cx = X0 + Hours + Cw * (double)i
 			C.set_color BORDER
@@ -937,8 +969,8 @@ object life : gui.window {
 		C.set_color "#00000070"
 		C.fill_rectangle 0.0, 0.0, W, H
 		zone_add 0.0, 0.0, W, H, "outside", 0, ""
-		double Cw = 520.0
-		double Ch = 600.0
+		double Cw = W - 16.0 < 520.0 ? W - 16.0 : 520.0
+		double Ch = H - 24.0 < 600.0 ? H - 24.0 : 600.0
 		double X = (W - Cw) / 2.0
 		double Y = (H - Ch) / 2.0
 		Y = Y < 12.0 ? 12.0 : Y
