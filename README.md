@@ -35,6 +35,10 @@ Each event is someone's: yours to begin with, by your first name, in a colour of
 
 People, **Invite someone** makes a household (if there isn't one) and a code, like `K7QM-4XPA-9TRD`, which works once, for two days. On their computer or phone, they type it into People, **Or join theirs**, and **Join**. Each person syncs with their own account on the same sync server (Cabweb's), so it's the server's owner's to make the accounts (`cabweb-sync new-account`). The household's events are locked with a key of its own, which the invitation carries locked with the code: the server never sees the code or the key, so it can't read them. An event can be **only theirs** (the switch on its card), kept in their own account's calendar, not the household's. **Leave the household** keeps what's here, as your own.
 
+### Alarms
+
+An event's **Alarm** switch (on its card) rings an alarm, not only a notification: at its reminder's time, or as it starts with no reminder (a whole day's from 9am). On a phone it's Android's own alarm clock: the alarm icon in the status bar, the phone woken and CabLife opened over the lock screen with your alarm tone, **Stop** or **Snooze** (five minutes). On a computer, Cabpatch's bar (cabbar) rings it, with a card over everything and a beep, Stop or Snooze; the card says if cabbar isn't running. The next week's are set as CabLife starts (and by `cablife --remind`), and again as events change; only your own, in a household. An event with an alarm doesn't also send its notification where alarms ring.
+
 ### Reminders with CabLife closed
 
 `cablife --remind` has no window. It says each reminder as a notification as it comes up, reading the events again each minute. To run it as you log in, add it to Cabpatch's autostart (`cabpatch.spawn_once "cablife --remind"` in config.cby, as cabbar is). The window says reminders too, and the two keep track together of what's been said, so none is said twice.

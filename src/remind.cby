@@ -8,6 +8,7 @@ use time
 use files
 use directories
 use desktop
+use settings
 use local events
 
 // reminders said already: "ID DAY" lines (kept, so a restart doesn't say
@@ -47,8 +48,13 @@ list str remind.now const list event &All, const list str &Said {
 	date_time Now = dates.now
 	int NowMin = (int)(Now.hour * 60 + Now.minute)
 	date Today = Now.date
+	bool Ring = desktop.alarms_ring
 	for E in All {
 		if E.Remind < 0 || E.Gone {
+			continue
+		}
+		// (an alarm's rung instead, where alarms ring)
+		if E.Alarm && Ring {
 			continue
 		}
 		// today's, and tomorrow's (a reminder a day before)
@@ -86,10 +92,57 @@ list str remind.now const list event &All, const list str &Said {
 
 // cablife --remind: reminders, with no window (for the desktop's
 // autostart): the events read again each minute, as CabLife changes them
+// ---- alarms: an event with one rings at its reminder's time (as it
+// starts, with no reminder; a whole day's from 9am), Android's alarm clock
+// on a phone, the desktop's ringer (cabbar) on a computer. Those of the
+// next week are set (each occurrence its own: "ID@DAY"), set again as
+// they change, and those no longer wanted taken away. Only yours (Me's):
+// the household's others ring on their own phones.
+
+void remind.set_alarms const list event &All, const str &Me {
+	date_time Now = dates.now
+	long Secs = (long)time.now / 1000000000
+	int NowMin = (int)(Now.hour * 60 + Now.minute)
+	date Today = Now.date
+	list str Want
+	for E in All {
+		if !E.Alarm || E.Gone || E.Person.length > 0 && Me.length > 0 && E.Person != Me {
+			continue
+		}
+		for Ahead in 8 {
+			date D = Today + (long)Ahead
+			if !events.happens_on(E, D) {
+				continue
+			}
+			int Starts = E.Starts.length > 0 ? events.minutes(E.Starts) : 9 * 60
+			int Before = E.Remind < 0 ? 0 : E.Remind
+			long Min = (long)(Starts - Before + 1440 * (int)Ahead - NowMin)
+			long At = Secs + Min * 60 - (long)Now.second
+			str Id = E.Id + "@" + events.day_text(D)
+			if At <= Secs {
+				continue
+			}
+			Want.add Id.copy
+			// (one about to ring left as it is: set again, rung and
+			// stopped within the minute, it would ring again)
+			if At > Secs + 59 {
+				str When = E.Starts.length > 0 ? events.shown_time(E.Starts, false) : "All day"
+				desktop.set_alarm Id, At, E.Title + " · " + When
+			}
+		}
+	}
+	for Id in desktop.alarms {
+		if !Want.contains(Id) && !Id.ends_with("+snooze") {
+			desktop.cancel_alarm Id
+		}
+	}
+}
+
 void remind.only {
 	while true {
 		list str Said = remind.said
 		list event All = events.load
+		remind.set_alarms All, settings.get("cablife", "me", "")
 		list str New = remind.now All, Said
 		for S in New {
 			Said.add S.copy

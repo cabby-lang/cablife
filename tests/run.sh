@@ -61,6 +61,18 @@ run "press 1 196 489; wait 50; key ctrl+a; $(keys 'Thomas') $(shot people) key e
 grep -q '"name":"Thomas"' "$XDG_DATA_HOME/cablife/people.json" || fail "your name kept ($(cat "$XDG_DATA_HOME/cablife/people.json" 2>/dev/null))"
 ok "people: your name, kept"
 
+# an alarm (the card's Alarm switch): kept for the desktop's ringer, at
+# its reminder's time; and one ringing (as a phone's app is opened by one):
+# Snooze sets it again, five minutes on
+run "key n; wait 50; $(keys 'Practice') key tab; key ctrl+a; $(keys 'tomorrow') key tab; $(keys '7pm') press 1 300 278; wait 50; $(shot alarm-card) key enter; wait 100"
+ALARM=$(grep -l '^title Practice' "$XDG_DATA_HOME"/alarms/cablife-*.alarm 2>/dev/null | head -1)
+[ -n "$ALARM" ] || fail "an alarm: kept for the desktop's ringer ($(ls "$XDG_DATA_HOME/alarms" 2>&1))"
+Id=$(sed -n 's/^id //p' "$ALARM")
+CABLIFE_TEST_RINGING="$Id" run "wait 50; $(shot ringing) press 1 600 470; wait 50"
+grep -q "^alarm $Id Practice" "$WORK/out" && grep -q "^alarm snoozed$" "$WORK/out" || fail "an alarm ringing: its card, and Snooze"
+ls "$XDG_DATA_HOME"/alarms/ | grep -q '_snooze' || fail "snoozed: set again ($(ls "$XDG_DATA_HOME/alarms"))"
+ok "an alarm: set for its reminder's time, rung (as on a phone), snoozed"
+
 # the views: week, agenda, month
 # on a phone (a pretend one: CABBY_GUI_PHONE): no side, the week as three
 # days, and a round + for a new event, at the foot (412 by 860: its middle
