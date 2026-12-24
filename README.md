@@ -18,6 +18,7 @@ cablife --remind     # no window: reminders only, for the desktop's autostart
 | **Left**, **Right**, the wheel | the month (or week) before, the one after; in the week, the wheel scrolls the hours |
 | **t** | today |
 | The side | the little month (a dot under a day with something on), the calendars and the people (a click shows or hides one's), and the holidays shown (a click chooses where's) |
+| A finger (a phone's, a touch screen's) | drawn up or down: the week's hours scroll, the month moves to the next (or last), what's coming moves on a day at a time; drawn across, the week or month before or after |
 | ☰ (on a phone) | People…, the holidays shown, a new special day, sync now; the views are a menu too |
 | **Ctrl+S** | sync now |
 
