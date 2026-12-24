@@ -22,6 +22,7 @@ use local events
 use local sync
 use local remind
 use local holidays
+use local scan
 use settings
 use secrets
 use users
@@ -566,7 +567,43 @@ object life : gui.window {
 
 	// ---- reminders
 
+	// ---- joining the sync (on a phone: CabLife can't see Cabweb's)
+
+	scanner Scan           // the camera held up to a sync code's QR code
+	bool Scanning
+
+	// joined with a sync code (the clipboard's, or a QR code's), then synced
+	void join_sync const str &Code {
+		if Code.trim.length == 0 {
+			SheetProblem = "Copy the sync code first: Cabweb's Sync page, Show the sync code, then Copy it"
+			C.redraw
+			return
+		}
+		str Why = sync.join Code
+		SheetProblem = Why.length == 0 ? "Joined: your calendar is coming…" : Why.copy
+		C.redraw
+		if Why.length == 0 {
+			sync_now
+		}
+	}
+
+	// (the scanner, looked at while it's open)
+	void scanned {
+		if !Scanning {
+			return
+		}
+		if Scan.Found.length > 0 {
+			Scanning = false
+			str Code = Scan.Found.copy
+			Scan.Found = ""
+			join_sync Code
+		} else if !Scan.showing {
+			Scanning = false
+		}
+	}
+
 	void tick {
+		scanned
 		// (typed into: the quick add, or a field of the card; on a phone, its keyboard)
 		bool Now = Adding || ((Editing || Sheet.length > 0) && Field >= 0)
 		if Now != Typing {
@@ -1832,50 +1869,76 @@ object life : gui.window {
 			At += 30.0 * big
 		}
 		At += 12.0
-		// an invitation: made (its code, to give), or one taken (a code typed)
-		C.set_font sans(12)
-		C.set_color SUBTEXT
-		for Line in wrapped "A household's calendar is kept on your sync server, each person signed in to their own account there.", Iw {
-			C.write In, At, Line
-			At += 18.0 * big
-		}
-		At += 8.0
-		if InviteCode.length > 0 {
+		// (not syncing here: on a phone, CabLife can't see Cabweb's sync, so
+		// it joins with its sync code, before there can be a household)
+		if sync.server.length == 0 {
 			C.set_font sans(12)
 			C.set_color SUBTEXT
-			C.write In, At, "Give them this code (it works once, for two days): People, Join"
-			C.set_font bold(26)
-			C.set_color ACCENT
-			C.write In, At + 20.0, InviteCode
-			At += 70.0 * big
-		} else {
+			for Line in wrapped "This doesn't sync yet. In Cabweb's Sync page, copy the sync code (or show its QR code on another screen), then:", Iw {
+				C.write In, At, Line
+				At += 18.0 * big
+			}
+			At += 8.0
 			C.set_font bold(13)
-			double Bw = C.text_width("Invite someone") + 36.0
+			double Jw = C.text_width("Join your sync") + 36.0
 			C.set_color ACCENT
-			C.fill_round_rectangle In, At, Bw, 36.0 * big, look.control_radius
+			C.fill_round_rectangle In, At, Jw, 36.0 * big, look.control_radius
 			C.set_color ON_ACCENT
-			C.write In + 18.0, At + 9.0 * big, "Invite someone"
-			zone_add In, At, Bw, 36.0 * big, "invite", 0, ""
-			At += 52.0 * big
-		}
-		if !shared {
-			field In, At, Iw - 100.0, "Or join theirs, with their code", F_CODE, "K7QM-4XPA-9TRD"
-			C.set_font bold(13)
+			C.write In + 18.0, At + 9.0 * big, "Join your sync"
+			zone_add In, At, Jw, 36.0 * big, "joinsync", 0, ""
+			double Sw = C.text_width("Scan its QR code") + 36.0
 			C.set_color FIELD
-			C.fill_round_rectangle In + Iw - 88.0, At + 18.0, 88.0, 36.0, look.control_radius
+			C.fill_round_rectangle In + Jw + 12.0, At, Sw, 36.0 * big, look.control_radius
 			C.set_color TEXT
-			look.write_centered C, In + Iw - 44.0, At + 27.0, "Join"
-			zone_add In + Iw - 88.0, At + 18.0, 88.0, 36.0, "join", 0, ""
-			At += 64.0 * big
+			C.write In + Jw + 30.0, At + 9.0 * big, "Scan its QR code"
+			zone_add In + Jw + 12.0, At, Sw, 36.0 * big, "scansync", 0, ""
+			At += 52.0 * big
 		} else {
-			C.set_font sans(13)
-			double Lw = C.text_width("Leave the household") + 32.0
-			C.set_color FIELD
-			C.fill_round_rectangle In, At, Lw, 36.0, look.control_radius
-			C.set_color "@danger"
-			C.write In + 16.0, At + 9.0, "Leave the household"
-			zone_add In, At, Lw, 36.0, "leave", 0, ""
-			At += 52.0
+			// an invitation: made (its code, to give), or one taken (a code typed)
+			C.set_font sans(12)
+			C.set_color SUBTEXT
+			for Line in wrapped "A household's calendar is kept on your sync server, each person signed in to their own account there.", Iw {
+				C.write In, At, Line
+				At += 18.0 * big
+			}
+			At += 8.0
+			if InviteCode.length > 0 {
+				C.set_font sans(12)
+				C.set_color SUBTEXT
+				C.write In, At, "Give them this code (it works once, for two days): People, Join"
+				C.set_font bold(26)
+				C.set_color ACCENT
+				C.write In, At + 20.0, InviteCode
+				At += 70.0 * big
+			} else {
+				C.set_font bold(13)
+				double Bw = C.text_width("Invite someone") + 36.0
+				C.set_color ACCENT
+				C.fill_round_rectangle In, At, Bw, 36.0 * big, look.control_radius
+				C.set_color ON_ACCENT
+				C.write In + 18.0, At + 9.0 * big, "Invite someone"
+				zone_add In, At, Bw, 36.0 * big, "invite", 0, ""
+				At += 52.0 * big
+			}
+			if !shared {
+				field In, At, Iw - 100.0, "Or join theirs, with their code", F_CODE, "K7QM-4XPA-9TRD"
+				C.set_font bold(13)
+				C.set_color FIELD
+				C.fill_round_rectangle In + Iw - 88.0, At + 18.0, 88.0, 36.0, look.control_radius
+				C.set_color TEXT
+				look.write_centered C, In + Iw - 44.0, At + 27.0, "Join"
+				zone_add In + Iw - 88.0, At + 18.0, 88.0, 36.0, "join", 0, ""
+				At += 64.0 * big
+			} else {
+				C.set_font sans(13)
+				double Lw = C.text_width("Leave the household") + 32.0
+				C.set_color FIELD
+				C.fill_round_rectangle In, At, Lw, 36.0, look.control_radius
+				C.set_color "@danger"
+				C.write In + 16.0, At + 9.0, "Leave the household"
+				zone_add In, At, Lw, 36.0, "leave", 0, ""
+				At += 52.0
+			}
 		}
 		if SheetProblem.length > 0 || Syncing {
 			C.set_font sans(12)
@@ -1894,7 +1957,12 @@ object life : gui.window {
 	}
 
 	void click_sheet const str &What, int N {
-		if What == "outside" || What == "done" {
+		if What == "joinsync" {
+			join_sync gui.clipboard
+		} else if What == "scansync" {
+			Scan.begin
+			Scanning = true
+		} else if What == "outside" || What == "done" {
 			close_sheet
 		} else if What == "field" {
 			Field = N

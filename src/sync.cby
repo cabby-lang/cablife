@@ -2,7 +2,8 @@
 // through Cabweb's sync server (cabweb-sync): the one sync for the suite.
 // Where Cabweb syncs, CabLife does too, with its server, account and sync
 // key (Cabweb's settings and the keyring's), so there's nothing more to set
-// up.
+// up. On a phone, where CabLife can't see Cabweb's, it joins with Cabweb's
+// sync code (pasted, or its QR code scanned), as Cabweb does.
 //
 // A household (your family's calendar): each person's own account, on the
 // same server, sharing a calendar. One makes it and gives an invitation (a
@@ -21,11 +22,60 @@ use secrets
 use settings
 use hashes
 use json
+use bytes
 use local events
 
-// Cabweb's sync: its server's address ("" if it doesn't sync here)
+// Cabweb's sync: its server's address ("" if it doesn't sync here). On a
+// phone, where each app keeps its own settings and keys and CabLife can't
+// see Cabweb's, CabLife's own: joined with Cabweb's sync code (sync.join)
 str sync.server {
-	return settings.get "cabweb", "sync_server", ""
+	str S = settings.get "cabweb", "sync_server", ""
+	if S.length > 0 {
+		return S
+	}
+	return settings.get "cablife", "sync_server", ""
+}
+
+// (whose the sync is: Cabweb's, or CabLife's own, joined)
+str sync.owner {
+	return settings.get("cabweb", "sync_server", "").length > 0 ? "cabweb" : "cablife"
+}
+
+// joined with a sync code (Cabweb's Sync page: "cabweb-sync:..."), kept as
+// CabLife's own: "" if it worked, else why not
+str sync.join const str &Code {
+	str C = Code.trim
+	if !C.starts_with("cabweb-sync:") {
+		return "That isn't a sync code: copy it from Cabweb's Sync page (it starts cabweb-sync:)"
+	}
+	str Packed = C[12 to C.length - 1]
+	str Text = bytes.from_base64(Packed).str_
+	if !json.can_read(Text) {
+		return "That sync code isn't whole: copy all of it"
+	}
+	json J = json.read Text
+	str Server = J["s"].str_or ""
+	str Token = J["t"].str_or ""
+	str Key = J["k"].str_or ""
+	if Server.length == 0 || Token.length == 0 || Key.length == 0 {
+		return "That sync code isn't whole: copy all of it"
+	}
+	networks.request R = networks.request_to Server + "/v1/"
+	R.set_header "Authorization", "Bearer " + Token
+	R.set_timeout 15
+	int Status = R.send
+	if Status == 0 {
+		return "CabLife couldn't reach " + Server
+	} else if Status == 401 {
+		return "The sync server doesn't know that account any more: copy a new sync code"
+	} else if !R.worked {
+		return "The sync server said " + Status.text
+	}
+	if !secrets.keep_in_keyring("cablife", "sync token", Token) || !secrets.keep_in_keyring("cablife", "sync key", Key) {
+		return "The keyring wouldn't keep the sync key: " + secrets.keyring_problem
+	}
+	settings.set "cablife", "sync_server", Server
+	return ""
 }
 
 // an invitation's code, as it's shown: "K7QM-4XPA-9TRD" (letters and digits
@@ -84,8 +134,9 @@ object syncer : threads.worker {
 		if Server.length == 0 || !secrets.can_use_keyring {
 			return false
 		}
-		Token = secrets.from_keyring "cabweb", "sync token"
-		Key = secrets.from_keyring "cabweb", "sync key"
+		str Owner = sync.owner
+		Token = secrets.from_keyring Owner, "sync token"
+		Key = secrets.from_keyring Owner, "sync key"
 		Household = settings.get "cablife", "household", ""
 		HouseKey = Household.length > 0 ? secrets.from_keyring("cablife", "household key") : ""
 		if HouseKey.length == 0 {
