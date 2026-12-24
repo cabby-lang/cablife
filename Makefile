@@ -48,11 +48,12 @@ install: cablife
 	install -m 644 data/cablife.svg $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/cablife.svg
 ifeq ($(shell uname -s),Darwin)
 	@# (on a Mac: CabLife.app in Applications, opened from Launchpad and the Dock)
-	$(MAKE) CabLife.app
-	mkdir -p $(DESTDIR)$(APPLICATIONS)
-	rm -rf $(DESTDIR)$(APPLICATIONS)/CabLife.app
-	cp -R CabLife.app $(DESTDIR)$(APPLICATIONS)/CabLife.app
-	@echo "CabLife is in $(APPLICATIONS): open it from Launchpad or Spotlight (and keep it in the Dock)"
+	@# (with a Cabby that has cabby-mac-app, 1.114 or newer: else said, and left)
+	@if command -v $(CABBY_MAC_APP) > /dev/null 2>&1; then \
+		$(MAKE) CabLife.app && mkdir -p $(DESTDIR)$(APPLICATIONS) && rm -rf $(DESTDIR)$(APPLICATIONS)/CabLife.app && \
+		cp -R CabLife.app $(DESTDIR)$(APPLICATIONS)/CabLife.app && \
+		echo "CabLife is in $(APPLICATIONS): open it from Launchpad or Spotlight (and keep it in the Dock)"; \
+	else echo "No CabLife.app: this Cabby hasn't cabby-mac-app (it's in 1.114 and newer)"; fi
 endif
 
 uninstall:
