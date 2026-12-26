@@ -32,6 +32,11 @@ grep -q '^added Holiday .*-12-28 *$' "$WORK/out" || fail "added quickly: Holiday
 grep -q '"title":"Lesson with Ada"' "$EVENTS" || fail "kept in events.json"
 ok "added quickly from the bar: a time, and a whole day; kept"
 
+# the next event, shared with the other Cabby apps (Cabpatch Home's clock)
+NEXT=$(cat "$XDG_DATA_HOME/cabby/shared/cablife/next" 2>/dev/null)
+[ "$NEXT" = "Tomorrow 4pm · Lesson with Ada" ] || fail "the next event shared: '$NEXT'"
+ok "the next event, shared for Cabpatch Home"
+
 # a new event on its card (n): its title, Tab, a day, Tab, a time; Enter saves
 run "key n; wait 50; $(keys 'Choir') key tab; key ctrl+a; $(keys 'next friday') key tab; $(keys '7pm') wait 50; $(shot card) key enter; wait 100; $(shot saved)"
 grep -q '^saved Choir .* 19:00' "$WORK/out" || fail "the card: Choir, next friday at 7pm, saved"

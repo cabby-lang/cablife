@@ -84,6 +84,7 @@ object life : gui.window {
 	bool Syncing
 	str SyncSays
 	long ChangedAt
+	long SharedAt                // (the next event last shared)
 	long Ticks
 	// reminders said (an event's id and its day), so each is said once
 	list str Reminded
@@ -381,6 +382,15 @@ object life : gui.window {
 	// the alarms of the next week set (again), as the events are now
 	void alarms_again {
 		remind.set_alarms Events, Me
+		share_next
+	}
+
+	// the next event, shared with the other Cabby apps (Cabpatch Home's
+	// clock card shows it): as the events change, and each minute, as
+	// one passes
+	void share_next {
+		remind.publish_next Events, Me, Clock24
+		SharedAt = gui.now_ms
 	}
 
 	// ---- adding quickly: "Lesson with Ada tue 4pm", "Dentist 3 Jan 10:30",
@@ -604,6 +614,9 @@ object life : gui.window {
 
 	void tick {
 		scanned
+		if gui.now_ms - SharedAt > 60000 {
+			share_next
+		}
 		// (typed into: the quick add, or a field of the card; on a phone, its keyboard)
 		bool Now = Adding || ((Editing || Sheet.length > 0) && Field >= 0)
 		if Now != Typing {

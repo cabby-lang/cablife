@@ -9,7 +9,7 @@
 #   make apk        cablife.apk, an Android app (Cabby's android/README.md
 #                   says what that needs)
 #
-# Needs Cabby 1.110.0 or newer. It syncs through Cabweb's sync server
+# Needs Cabby 1.118.0 or newer. It syncs through Cabweb's sync server
 # (cabweb-sync, from Cabweb's pull request that adds cablife), where Cabweb
 # syncs.
 
