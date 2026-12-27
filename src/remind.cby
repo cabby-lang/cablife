@@ -143,6 +143,7 @@ void remind.only {
 		list str Said = remind.said
 		list event All = events.load
 		remind.set_alarms All, settings.get("cablife", "me", "")
+		remind.publish_next All, settings.get("cablife", "me", ""), settings.get("cablife", "clock", "") == "24"
 		list str New = remind.now All, Said
 		for S in New {
 			Said.add S.copy
@@ -152,5 +153,47 @@ void remind.only {
 		}
 		time.sleep time.seconds(30)
 	}
+}
+
+// The next event, in a few words, for Cabpatch Home's clock card (and
+// any other Cabby app that asks: desktop.published "cablife", "next"):
+// "4pm · Lesson with Ada", "Tomorrow 9:30am · Dentist", "Thu 10am ·
+// Choir" ("" if nothing's coming in the next week). Its own, or nobody's
+// (not another in the household's); a special day's left out.
+str remind.next_text const list event &All, const str &Me, bool Clock24 {
+	date_time Now = dates.now
+	int NowMin = (int)(Now.hour * 60 + Now.minute)
+	date Today = Now.date
+	for Ahead in 8 {
+		date D = Today + (long)Ahead
+		int Best = -1
+		int BestMin = 0
+		for i in All.length {
+			event E = All[i].copy
+			if E.Gone || E.Kind == "day" || E.Starts.length == 0 || E.Person.length > 0 && Me.length > 0 && E.Person != Me {
+				continue
+			}
+			if !events.happens_on(E, D) {
+				continue
+			}
+			int M = events.minutes E.Starts
+			if M < 0 || Ahead == 0 && M < NowMin {
+				continue
+			}
+			if Best < 0 || M < BestMin {
+				Best = (int)i
+				BestMin = M
+			}
+		}
+		if Best >= 0 {
+			str Day = Ahead == 0 ? "" : (Ahead == 1 ? "Tomorrow " : D.format("ddd") + " ")
+			return Day + events.shown_time(All[Best].Starts, Clock24) + " · " + All[Best].Title
+		}
+	}
+	return ""
+}
+
+void remind.publish_next const list event &All, const str &Me, bool Clock24 {
+	desktop.publish "cablife", "next", remind.next_text(All, Me, Clock24)
 }
 
