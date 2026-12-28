@@ -57,10 +57,10 @@ list str remind.now const list event &All, const list str &Said {
 		if E.Alarm && Ring {
 			continue
 		}
-		// today's, and tomorrow's (a reminder a day before)
-		for Ahead in 3 {
+		// today's, and the next week's (a whole day's reminder, a week before)
+		for Ahead in 8 {
 			date D = Today + (long)Ahead
-			if !events.happens_on(E, D) {
+			if !events.begins_on(E, D) {
 				continue
 			}
 			str Key = E.Id + " " + events.day_text(D)
@@ -79,7 +79,7 @@ list str remind.now const list event &All, const list str &Said {
 				str When = E.Starts.length > 0 ? events.shown_time(E.Starts, false) : "All day"
 				if Ahead == 1 {
 					When = "Tomorrow, " + When
-				} else if Ahead == 2 {
+				} else if Ahead >= 2 {
 					When = D.format("dddd") + ", " + When
 				}
 				desktop.notify E.Title, When + (E.Place.length > 0 ? " · " + E.Place : "")
@@ -111,7 +111,7 @@ void remind.set_alarms const list event &All, const str &Me {
 		}
 		for Ahead in 8 {
 			date D = Today + (long)Ahead
-			if !events.happens_on(E, D) {
+			if !events.begins_on(E, D) {
 				continue
 			}
 			int Starts = E.Starts.length > 0 ? events.minutes(E.Starts) : 9 * 60
@@ -173,7 +173,7 @@ str remind.next_text const list event &All, const str &Me, bool Clock24 {
 			if E.Gone || E.Kind == "day" || E.Starts.length == 0 || E.Person.length > 0 && Me.length > 0 && E.Person != Me {
 				continue
 			}
-			if !events.happens_on(E, D) {
+			if !events.begins_on(E, D) {
 				continue
 			}
 			int M = events.minutes E.Starts

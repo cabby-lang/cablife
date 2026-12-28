@@ -18,7 +18,7 @@ struct event {
 	str Day          // the day it is (its first, if it repeats): "2026-12-23"
 	str Starts       // "16:00" ("" for the whole day)
 	str Ends         // "17:00"
-	int Long = 1     // a whole-day event's days: 1, or more (a holiday)
+	int Long = 1     // its days: 1, or more (a holiday; or from a time on its first day to a time on its last)
 	str Repeats      // "", "daily", "weekdays", "weekly", "fortnightly", "monthly", "yearly"
 	str Until        // the last day it repeats ("": for ever)
 	str Calendar     // its calendar's name ("Personal")
@@ -46,6 +46,8 @@ struct person {
 struct happening {
 	int Event
 	str Day
+	int From = -1    // that day, when it starts (minutes into it), or -1: the whole day
+	int To = -1      // and when it ends (1440: it goes on past midnight)
 }
 
 // a calendar: its name and its color, and whether its events are shown
@@ -272,7 +274,7 @@ bool events.happens_on const event &E, date D {
 		return false
 	}
 	date First = events.day E.Day
-	int Span = E.Long > 1 && E.Starts.length == 0 ? E.Long : 1
+	int Span = E.Long > 1 ? E.Long : 1
 	if D < First {
 		return false
 	}
@@ -293,6 +295,70 @@ bool events.happens_on const event &E, date D {
 		}
 	}
 	return false
+}
+
+// which of its days D is (0: its first), or -1 if it isn't one
+int events.day_of const event &E, date D {
+	if !events.happens_on(E, D) {
+		return -1
+	}
+	date First = events.day E.Day
+	int Span = E.Long > 1 ? E.Long : 1
+	for Back in Span {
+		date S = D - (long)Back
+		if S < First {
+			break
+		}
+		if E.Until.length > 0 && events.is_day(E.Until) && S > events.day(E.Until) {
+			continue
+		}
+		if events.starts_on E, First, S {
+			return (int)Back
+		}
+	}
+	return -1
+}
+
+// whether it begins on day D (its first day): its reminder's and alarm's
+bool events.begins_on const event &E, date D {
+	return events.day_of(E, D) == 0
+}
+
+// its times on day D, one of its days: when it starts, and ends (-1: the
+// whole day). Over several days, from its time on the first, the whole of
+// those between, and until its time on the last.
+int events.from_on const event &E, int Nth {
+	if E.Starts.length == 0 || Nth > 0 && Nth < E.Long - 1 {
+		return -1
+	}
+	return Nth == 0 ? events.minutes(E.Starts) : 0
+}
+
+int events.to_on const event &E, int Nth {
+	if E.Starts.length == 0 || Nth > 0 && Nth < E.Long - 1 {
+		return -1
+	}
+	if Nth < E.Long - 1 {
+		return 1440
+	}
+	int En = events.minutes E.Ends
+	int S = events.from_on E, Nth
+	return En <= S && E.Long <= 1 ? S + 60 : En
+}
+
+// its time on a day, in words: "4pm – 5pm", "From 4pm" (its first of
+// several), "Until 11am" (its last), "All day"
+str events.when_words const event &E, int From, int To, bool Clock24 {
+	if From < 0 {
+		return E.Kind == "day" ? "Special day" : "All day"
+	}
+	if To >= 1440 {
+		return "From " + events.shown_time(events.time_text(From), Clock24)
+	}
+	if From == 0 && E.Long > 1 {
+		return "Until " + events.shown_time(events.time_text(To), Clock24)
+	}
+	return events.shown_time(events.time_text(From), Clock24) + " – " + events.shown_time(events.time_text(To), Clock24)
 }
 
 // whether an event (starting First) begins on day S
@@ -335,15 +401,16 @@ bool events.starts_on const event &E, date First, date S {
 list happening events.on_day const list event &All, const list calendar &Calendars, date D {
 	list happening Out
 	for i in All.length {
-		if events.happens_on(All[i], D) && events.shown(All[i], Calendars) {
-			Out.add happening{.Event = (int)i, .Day = events.day_text(D)}
+		int Nth = events.day_of All[i], D
+		if Nth >= 0 && events.shown(All[i], Calendars) {
+			Out.add happening{.Event = (int)i, .Day = events.day_text(D), .From = events.from_on(All[i], Nth), .To = events.to_on(All[i], Nth)}
 		}
 	}
 	// (in order: a few, so a simple sort)
 	for a in Out.length {
 		for b in Out.length - 1 - a {
-			int X = events.order_of All[Out[b].Event]
-			int Y = events.order_of All[Out[b + 1].Event]
+			int X = Out[b].From
+			int Y = Out[b + 1].From
 			if X > Y {
 				happening T = Out[b].copy
 				Out[b] = Out[b + 1].copy
@@ -383,6 +450,20 @@ str events.repeat_words const str &Repeats {
 		return "Every year"
 	}
 	return "Doesn't repeat"
+}
+
+// a whole day's reminder: from 9am, on the day or days before
+str events.remind_words_all_day int Minutes {
+	if Minutes < 0 {
+		return "No reminder"
+	} else if Minutes < 1440 {
+		return "On the day, at 9am"
+	} else if Minutes < 2880 {
+		return "The day before, at 9am"
+	} else if Minutes < 10080 {
+		return (Minutes / 1440).text + " days before, at 9am"
+	}
+	return "A week before, at 9am"
 }
 
 str events.remind_words int Minutes {
