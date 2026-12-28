@@ -91,12 +91,10 @@ ok "an alarm: set for its reminder's time, rung (as on a phone), snoozed"
 
 # on a phone, the week: its > (an hour scrolled above the grid took its
 # click), and the menu; a finger drawn up the month, the next month
-CABBY_GUI_PHONE=412x860 run "key w; wait 50; pan 1 0 -300; wait 50; press 1 150 26; wait 50; press 1 360 26; wait 50; key escape; key m; wait 50; pan 1 0 -200; wait 50"
+CABBY_GUI_PHONE=412x860 run "key w; wait 50; pan 1 0 -300; wait 50; press 1 150 26; wait 50; press 1 360 26; wait 50; key escape; key t; key m; wait 50; pan 1 0 -200; wait 50"
 grep -q '^zone forward$' "$WORK/out" && grep -q '^showing ' "$WORK/out" || fail "on a phone: the week's >, the next three days ($(grep -E 'zone|showing' "$WORK/out" | head -5))"
 grep -q '^zone menu$' "$WORK/out" || fail "on a phone: the week's menu"
-# (the month after the one the week's > went into: near a month's end, the next)
-Into=$(grep '^showing .* – ' "$WORK/out" | head -1 | awk '{print $(NF-1), $NF}')
-grep -q "^showing $(date -d "15 $Into +1 month" +%B) " "$WORK/out" || fail "on a phone: a finger drawn up the month: the next"
+grep -q "^showing $(date -d "$(date +%Y-%m-15) +1 month" +%B) " "$WORK/out" || fail "on a phone: a finger drawn up the month: the next"
 ok "on a phone: the week's > and menu (with its hours scrolled), and a swipe to the next month"
 
 # on a phone with its keyboard up (the window shorter, 412 by 520): the
