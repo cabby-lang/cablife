@@ -72,6 +72,34 @@ object life : gui.window {
 	bool Fresh               // the field's just been gone to: what's typed replaces it
 	str EditProblem
 	bool SureDelete
+	// its start and end (their times: -1, the whole day)
+	date StartDay
+	int StartMin = -1
+	date EndDay
+	int EndMin = -1
+	bool EndTouched          // its end chosen itself: no longer kept an hour after its start
+	// its middle, scrolled when taller than shows (above a phone's keyboard)
+	double CardScroll
+	double CardRoom
+	double CardTall
+	bool CardToField         // the field the keys go to, scrolled into sight when next drawn
+	int CardH                // (the window's height, last drawn: a phone's keyboard come or gone)
+	double FieldTop          // (that field, where it was last drawn)
+	double FieldBottom
+	double ClipTop = -1.0e9  // (zones only where the card's middle shows)
+	double ClipBottom = 1.0e9
+	// its start or end being chosen ("start", "end", or ""), on wheels
+	str Picking
+	date PickDay
+	int PickMin
+	int PickCol = -1         // the wheel a finger's turning
+	int PickKeyCol           // the wheel the arrows turn
+	double PickAcc
+	long PickPanAt
+	list double PickX
+	list double PickW
+	double PickY0
+	double PickRow = 46.0
 	// adding quickly, from the bar: "Lesson with Ada tue 4pm"
 	bool Adding
 	str AddText
@@ -193,11 +221,21 @@ object life : gui.window {
 	long PanStepAt = -1000000   // (a month or week moved by a swipe: the rest of it, and its fling, not another)
 
 	void panned {
+		double Dx = C.pan_dx
+		double Dy = C.pan_dy
+		// (the card's wheels turned, or its middle scrolled)
+		if Editing && Pop.length == 0 && AlarmId.length == 0 {
+			if Picking.length > 0 {
+				picker_panned Dx, Dy
+			} else {
+				CardScroll -= Dy
+				C.redraw
+			}
+			return
+		}
 		if Editing || Sheet.length > 0 || Pop.length > 0 || AlarmId.length > 0 {
 			return
 		}
-		double Dx = C.pan_dx
-		double Dy = C.pan_dy
 		long Now = gui.now_ms
 		bool Resting = Now - PanStepAt < 500
 		if View == "week" {
@@ -281,9 +319,17 @@ object life : gui.window {
 		EditProblem = ""
 		SureDelete = false
 		Typed[F_TITLE] = Draft.Title.copy
-		Typed[F_DAY] = events.shown_day Draft.Day
-		Typed[F_STARTS] = events.shown_time Draft.Starts, Clock24
-		Typed[F_ENDS] = events.shown_time Draft.Ends, Clock24
+		StartDay = events.is_day(Draft.Day) ? events.day(Draft.Day) : dates.today
+		StartMin = Draft.Starts.length > 0 ? events.minutes(Draft.Starts) : -1
+		EndDay = StartDay + (long)(Draft.Long > 1 ? Draft.Long - 1 : 0)
+		EndMin = Draft.Ends.length > 0 ? events.minutes(Draft.Ends) : -1
+		if StartMin >= 0 && EndMin < 0 {
+			end_after_start
+		}
+		EndTouched = !New
+		CardScroll = 0.0
+		CardToField = true
+		Picking = ""
 		Typed[F_UNTIL] = Draft.Until.length > 0 ? events.shown_day(Draft.Until) : ""
 		Typed[F_PLACE] = Draft.Place.copy
 		Typed[F_NOTES] = Draft.Notes.copy
@@ -296,23 +342,15 @@ object life : gui.window {
 		if Draft.Title.length == 0 {
 			Draft.Title = "New event"
 		}
-		str Day = events.read_day Typed[F_DAY]
-		if Day.length == 0 {
-			return "The day can't be read: try \"25 Dec\", \"next tuesday\", or \"25/12/2026\""
+		if Draft.Kind != "day" && end_before_start {
+			return "It ends before it starts: choose its end again"
 		}
-		Draft.Day = Day.copy
-		if Draft.Starts.length > 0 || Draft.Ends.length > 0 || Typed[F_STARTS].trim.length > 0 {
-			str S = events.read_time Typed[F_STARTS]
-			if S.length == 0 {
-				return "The time it starts can't be read: try \"4pm\" or \"16:30\""
-			}
-			str En = events.read_time Typed[F_ENDS]
-			if En.length == 0 || events.minutes(En) <= events.minutes(S) {
-				En = events.time_text events.minutes(S) + 60
-			}
-			Draft.Starts = S.copy
-			Draft.Ends = En.copy
-		}
+		Draft.Day = events.day_text StartDay
+		bool Whole = Draft.Kind == "day" || StartMin < 0
+		Draft.Starts = Whole ? "" : events.time_text(StartMin)
+		Draft.Ends = Whole ? "" : events.time_text(EndMin)
+		long Days = EndDay - StartDay + 1
+		Draft.Long = Draft.Kind == "day" || Days < 1 ? 1 : (int)Days
 		Draft.Until = ""
 		if Draft.Repeats.length > 0 && Typed[F_UNTIL].trim.length > 0 {
 			str U = events.read_day Typed[F_UNTIL]
@@ -708,7 +746,7 @@ object life : gui.window {
 		C.set_font bold(15)
 		look.button C, X + 20.0, By, Bw, "Stop", "@warm", ON_ACCENT
 		zone_add X + 20.0, By, Bw, 40.0 * big, "alarm stop", 0, ""
-		look.button C, X + 40.0 + Bw, By, Bw, "Snooze 5 min", FIELD, TEXT
+		look.button C, X + 40.0 + Bw, By, Bw, "Snooze 5 min", "@button", TEXT
 		zone_add X + 40.0 + Bw, By, Bw, 40.0 * big, "alarm snooze", 0, ""
 	}
 
@@ -854,7 +892,13 @@ object life : gui.window {
 	// ---- drawing
 
 	void zone_add double X, double Y, double W, double H, const str &What, int N, const str &Day {
-		Zones.add zone{.X = X, .Y = Y, .W = W, .H = H, .What = What.copy, .N = N, .Day = Day.copy}
+		// (in the card's middle, only what shows of it)
+		double Top = Y < ClipTop ? ClipTop : Y
+		double Bot = Y + H > ClipBottom ? ClipBottom : Y + H
+		if Bot <= Top {
+			return
+		}
+		Zones.add zone{.X = X, .Y = Top, .W = W, .H = Bot - Top, .What = What.copy, .N = N, .Day = Day.copy}
 	}
 
 	bool under double X, double Y, double W, double H {
@@ -944,7 +988,8 @@ object life : gui.window {
 	double chip double X, double Y, const str &Words, const str &What, int N, bool On {
 		C.set_font sans(13)
 		double W = C.text_width(Words) + 28.0
-		str Fill = On ? ACCENT.copy : (under(X, Y, W, 36.0) ? BORDER.copy : FIELD.copy)
+		// (a button: raised, not a box to type in)
+		str Fill = On ? ACCENT.copy : (under(X, Y, W, 36.0) ? TRACK.copy : "@button")
 		C.set_color Fill
 		C.fill_round_rectangle X, Y, W, 36.0, look.control_radius
 		C.set_color On ? ON_ACCENT : TEXT
@@ -1066,7 +1111,7 @@ object life : gui.window {
 		// a new event, for the day picked
 		double Bx = 12.0
 		double By = Y0 + 12.0
-		C.set_color under(Bx, By, W - 24.0, 40.0) ? ACCENT : FIELD
+		C.set_color under(Bx, By, W - 24.0, 40.0) ? ACCENT : "@button"
 		C.fill_round_rectangle Bx, By, W - 24.0, 40.0, look.control_radius
 		C.set_color under(Bx, By, W - 24.0, 40.0) ? ON_ACCENT : TEXT
 		C.set_line_width 2.0
@@ -1192,12 +1237,13 @@ object life : gui.window {
 		}
 	}
 
-	// a short line for an event: its time (if it has one) and its title
-	str line_of int I {
-		if Events[I].Starts.length == 0 {
+	// a short line for an event on a day: its time (if it has one that
+	// day: its first, of several) and its title
+	str line_of int I, int From, int To {
+		if From < 0 || From == 0 && Events[I].Long > 1 && To < 1440 {
 			return Events[I].Title.copy
 		}
-		return events.shown_time(Events[I].Starts, Clock24) + " " + Events[I].Title
+		return events.shown_time(events.time_text(From), Clock24) + " " + Events[I].Title
 	}
 
 	void draw_month double X0, double Y0, double W, double H {
@@ -1264,7 +1310,7 @@ object life : gui.window {
 				if Events[I].Kind == "day" {
 					// (a special day: red words, no band, in nobody's way)
 					C.set_color This ? "@danger" : FAINT.copy
-				} else if Events[I].Starts.length == 0 {
+				} else if On[j].From < 0 {
 					// (the whole day: a band of its colour)
 					C.set_color Col + (This ? "" : "80")
 					C.fill_round_rectangle Cx + 6.0, Ey, Cw - 12.0, Row - 2.0, 5.0
@@ -1275,9 +1321,9 @@ object life : gui.window {
 					C.set_color This ? TEXT : SUBTEXT
 				}
 				C.set_font sans(11)
-				str L = line_of I
+				str L = line_of I, On[j].From, On[j].To
 				str Fitted = look.fitted C, L, Cw - 30.0
-				C.write Cx + (Events[I].Starts.length == 0 ? (Events[I].Kind == "day" ? 8.0 : 11.0) : 20.0), Ey + 3.0, Fitted
+				C.write Cx + (On[j].From < 0 ? (Events[I].Kind == "day" ? 8.0 : 11.0) : 20.0), Ey + 3.0, Fitted
 				zone_add Cx + 4.0, Ey, Cw - 8.0, Row - 2.0, "event", I, DayText
 				Ey += Row
 			}
@@ -1297,7 +1343,7 @@ object life : gui.window {
 			date D = M + (long)i
 			int N = (int)holidays_on(D).length
 			for H2 in on_day D {
-				if Events[H2.Event].Starts.length == 0 {
+				if H2.From < 0 {
 					N++
 				}
 			}
@@ -1332,7 +1378,7 @@ object life : gui.window {
 			}
 			for H2 in on_day D {
 				int I = H2.Event
-				if Events[I].Starts.length > 0 {
+				if H2.From >= 0 {
 					continue
 				}
 				str Col = color_for I
@@ -1394,12 +1440,11 @@ object life : gui.window {
 			}
 			for H2 in on_day D {
 				int I = H2.Event
-				if Events[I].Starts.length == 0 {
+				if H2.From < 0 {
 					continue
 				}
-				int S = events.minutes Events[I].Starts
-				int En = events.minutes Events[I].Ends
-				En = En <= S ? S + 60 : En
+				int S = H2.From
+				int En = H2.To
 				double By = Gy + HOUR * (double)S / 60.0 - WeekScroll
 				double Bh = HOUR * (double)(En - S) / 60.0
 				Bh = Bh < 22.0 ? 22.0 : Bh
@@ -1415,7 +1460,7 @@ object life : gui.window {
 				if Bh > 36.0 {
 					C.set_font sans(11)
 					C.set_color SUBTEXT
-					str When = events.shown_time(Events[I].Starts, Clock24) + " – " + events.shown_time(Events[I].Ends, Clock24)
+					str When = events.when_words Events[I], S, En, Clock24
 					str Fw = look.fitted C, When, Cw - 20.0
 					C.write Cx + 12.0, By + 20.0, Fw
 				}
@@ -1474,7 +1519,7 @@ object life : gui.window {
 				C.fill_round_rectangle X0 + 28.0, Y + 1.0, 4.0, 18.0 * big, 2.0
 				C.set_font sans(13)
 				C.set_color SUBTEXT
-				str When = Events[I].Starts.length == 0 ? (Events[I].Kind == "day" ? "Special day" : "All day") : events.shown_time(Events[I].Starts, Clock24) + " – " + events.shown_time(Events[I].Ends, Clock24)
+				str When = events.when_words Events[I], On[j].From, On[j].To, Clock24
 				C.write X0 + 44.0, Y + 1.0, look.fitted(C, When, WhenW - 8.0)
 				C.set_color Events[I].Kind == "day" ? "@danger" : TEXT.copy
 				str Whose = People.length > 1 && Events[I].Person != Me ? " (" + name_of(Events[I].Person) + ")" : ""
@@ -1511,35 +1556,88 @@ object life : gui.window {
 	// ---- the event's card, over the rest
 
 	void field double X, double Y, double W, const str &Label, int F, const str &Hint {
-		C.set_font sans(12)
+		C.set_font sans(13)
 		C.set_color SUBTEXT
 		C.write X, Y, Label
-		double Fy = Y + 6.0 + 16.0 * big
+		double Fy = Y + 8.0 + 17.0 * big
+		double Fh = 38.0 * big
 		C.set_color FIELD
-		C.fill_round_rectangle X, Fy, W, 36.0, look.control_radius
+		C.fill_round_rectangle X, Fy, W, Fh, look.control_radius
 		if Field == F {
 			C.set_color ACCENT
 			C.set_line_width 1.5
-			C.round_rectangle X + 0.75, Fy + 0.75, W - 1.5, 34.5, look.control_radius
+			C.round_rectangle X + 0.75, Fy + 0.75, W - 1.5, Fh - 1.5, look.control_radius
+			// (where the keys go: in sight, above a phone's keyboard)
+			FieldTop = Y
+			FieldBottom = Fy + Fh
 		}
-		C.set_font sans(13)
+		C.set_font sans(15)
+		double Th = 15.0 * big * 1.3
 		C.set_color Typed[F].length > 0 ? TEXT : FAINT
 		str Shown = Typed[F].length > 0 ? Typed[F].copy : Hint.copy
 		str Fitted = look.fitted C, Shown, W - 24.0
-		C.write X + 12.0, Fy + 9.0, Fitted
+		C.write X + 12.0, Fy + (Fh - Th) / 2.0, Fitted
 		if Field == F {
 			C.set_color ACCENT
-			C.fill_rectangle X + 13.0 + (Typed[F].length > 0 ? C.text_width(Fitted) : 0.0), Fy + 8.0, 1.5, 20.0
+			C.fill_rectangle X + 13.0 + (Typed[F].length > 0 ? C.text_width(Fitted) : 0.0), Fy + (Fh - Th) / 2.0, 1.5, Th
 		}
-		zone_add X, Fy, W, 36.0, "field", F, ""
+		zone_add X, Fy, W, Fh, "field", F, ""
 	}
 
-	// a chip that changes what it says each click: its width
+	// a button that opens a menu, with its label above: its width
 	double choice double X, double Y, const str &Label, const str &Words, const str &What {
-		C.set_font sans(12)
+		C.set_font sans(13)
 		C.set_color SUBTEXT
 		C.write X, Y, Label
-		return chip X, Y + 6.0 + 16.0 * big, Words, What, 0, false
+		return pill X, Y + 8.0 + 17.0 * big, Words, What, 0
+	}
+
+	// a button on the card: its width
+	double pill double X, double Y, const str &Words, const str &What, int N {
+		C.set_font sans(15)
+		double W = C.text_width(Words) + 32.0
+		double H = 38.0 * big
+		C.set_color under(X, Y, W, H) ? TRACK : "@button"
+		C.fill_round_rectangle X, Y, W, H, look.control_radius
+		C.set_color TEXT
+		C.write X + 16.0, Y + (H - 15.0 * big * 1.3) / 2.0, Words
+		zone_add X, Y, W, H, What, N, ""
+		return W
+	}
+
+	// a start or an end: a button, the whole width, its day and time
+	void when_button double X, double Y, double W, const str &Label, date Day, int Min, const str &What {
+		C.set_font sans(15)
+		C.set_color TEXT
+		double H = 44.0 * big
+		double Lw = 52.0 * big
+		C.write X, Y + (H - 15.0 * big * 1.3) / 2.0, Label
+		double Bx = X + Lw
+		double Bw = W - Lw
+		C.set_color under(Bx, Y, Bw, H) ? TRACK : "@button"
+		C.fill_round_rectangle Bx, Y, Bw, H, look.control_radius
+		str Words = Day.format(Day.year == dates.today.year ? "ddd d mmm" : "ddd d mmm yyyy") + (Min >= 0 ? "  ·  " + events.shown_time(events.time_text(Min), Clock24) : "")
+		C.set_font bold(15)
+		C.set_color TEXT
+		// (a calendar's sign at its end, where there's room)
+		bool Sign = !narrow
+		C.write Bx + 16.0, Y + (H - 15.0 * big * 1.3) / 2.0, look.fitted(C, Words, Bw - (Sign ? 48.0 : 24.0))
+		if Sign {
+			C.set_color SUBTEXT
+			C.set_line_width 2.0
+			C.path Bx + Bw - 34.0, Y + H / 2.0 - 9.0, 0.75, "M3 9h18M7 3v4M17 3v4M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"
+		}
+		zone_add Bx, Y, Bw, H, What, 0, ""
+	}
+
+	// whether it's the whole day (or a special day)
+	bool all_day {
+		return Draft.Kind == "day" || StartMin < 0
+	}
+
+	// its reminder, in words: a whole day's, from 9am
+	str remind_words {
+		return all_day ? events.remind_words_all_day(Draft.Remind) : events.remind_words(Draft.Remind)
 	}
 
 	void draw_card {
@@ -1549,7 +1647,7 @@ object life : gui.window {
 		C.fill_rectangle 0.0, 0.0, W, H
 		zone_add 0.0, 0.0, W, H, "outside", 0, ""
 		double Cw = W - 16.0 < 560.0 ? W - 16.0 : 560.0
-		double Ch = H - 24.0 < 720.0 ? H - 24.0 : 720.0
+		double Ch = H - 24.0 < 760.0 ? H - 24.0 : 760.0
 		double X = (W - Cw) / 2.0
 		double Y = (H - Ch) / 2.0
 		Y = Y < 12.0 ? 12.0 : Y
@@ -1557,146 +1655,498 @@ object life : gui.window {
 		zone_add X, Y, Cw, Ch, "card", 0, ""
 		double In = X + 24.0
 		double Iw = Cw - 48.0
-		double At = Y + 20.0
-		C.set_font bold(16)
-		C.set_color TEXT
-		C.write In, At, IsNew ? (Draft.Kind == "day" ? "New special day" : "New event") : (Draft.Kind == "day" ? "Special day" : "Event")
-		At += 36.0 * big
-		field In, At, Iw, "What", F_TITLE, Draft.Kind == "day" ? "Ada's birthday" : "Lesson with Ada"
-		At += 64.0 * big
-		// the day, and its times (unless it's the whole day: a switch)
 		bool Special = Draft.Kind == "day"
-		bool AllDay = Special || Draft.Starts.length == 0 && Typed[F_STARTS].length == 0
-		double Third = (Iw - 24.0) / 3.0
+		C.set_font bold(19)
+		C.set_color TEXT
+		C.write In, Y + 20.0, IsNew ? (Special ? "New special day" : "New event") : (Special ? "Special day" : "Event")
+		// its middle: what it is and when, scrolled (by a finger, or the
+		// wheel) when it's taller than shows: above a phone's keyboard, the
+		// card's shorter
+		double Top = Y + 30.0 + 26.0 * big
+		double Bh = 40.0 * big
+		double Bottom = Y + Ch - Bh - 24.0 - (EditProblem.length > 0 ? 24.0 * big : 0.0)
+		CardRoom = Bottom - Top
+		if CardH != C.height {
+			CardH = C.height
+			CardToField = true
+		}
+		double Most = CardTall - CardRoom
+		Most = Most < 0.0 ? 0.0 : Most
+		CardScroll = CardScroll > Most ? Most : CardScroll
+		CardScroll = CardScroll < 0.0 ? 0.0 : CardScroll
+		C.clip X, Top, Cw, CardRoom
+		ClipTop = Top
+		ClipBottom = Bottom
+		FieldTop = -1.0
+		FieldBottom = -1.0
+		double At = Top + 4.0 - CardScroll
+		field In, At, Iw, "What", F_TITLE, Special ? "Ada's birthday" : "Lesson with Ada"
+		At += 74.0 * big
+		// the whole day, or from a time to a time
 		if !Special {
-			// (beside the day's label, at the end of its field)
+			C.set_font sans(15)
+			C.set_color all_day ? ACCENT : TEXT
+			C.write In, At + 2.0 * big, "All day"
+			bool Whole = all_day
+			double Sy = At + 4.0 * big
+			look.switch C, In + Iw - 40.0, Sy, Whole
+			zone_add In, At - 6.0, Iw, 34.0 * big, "all day", 0, ""
+			At += 40.0 * big
+		}
+		when_button In, At, Iw, Special || all_day && EndDay <= StartDay ? "Day" : "Start", StartDay, StartMin, "pick start"
+		At += 54.0 * big
+		// (its end: an hour after its start, unless it's chosen; none for
+		// one whole day)
+		if !Special && (!all_day || EndDay > StartDay) {
+			when_button In, At, Iw, "End", EndDay, EndMin, "pick end"
+			At += 54.0 * big
+		}
+		if !Special && !all_day && EndDay > StartDay {
 			C.set_font sans(12)
-			C.set_color AllDay ? ACCENT : SUBTEXT
-			double Sw = 36.0
-			double Ex = In + Third + 40.0
-			C.write Ex - Sw - 8.0 - C.text_width("All day"), At, "All day"
-			look.switch C, Ex - Sw, At - 2.0, AllDay
-			zone_add Ex - Sw - 70.0, At - 6.0, Sw + 70.0, 24.0, "all day", 0, ""
+			C.set_color SUBTEXT
+			long Days = EndDay - StartDay
+			str Over = "Over " + (Days + 1).text + " days: from its start on the first, " + (Days > 1 ? "the whole of those between, " : "") + "until its end on the last"
+			At = para(In, At - 4.0, Iw, Over, 18.0 * big) + 8.0
 		}
-		field In, At, AllDay ? Iw : Third + 40.0, "Day", F_DAY, "tomorrow, 25 Dec"
-		if !AllDay {
-			field In + Third + 52.0, At, Third - 20.0, "Starts", F_STARTS, "4pm"
-			field In + 2.0 * Third + 44.0, At, Third - 20.0, "Ends", F_ENDS, "5pm"
-		}
-		At += 64.0 * big
+		At += 8.0
 		// what it is, how it repeats, its reminder: each a menu (a row
 		// each, if they don't fit side by side)
 		double Rx = In
 		double Kw = choice Rx, At, "What it is", Special ? "Special day ▾" : "Event ▾", "kind"
 		Rx += Kw + 12.0
-		C.set_font sans(13)
+		C.set_font sans(15)
 		str RepWords = events.repeat_words(Draft.Repeats) + " ▾"
-		if Rx + C.text_width(RepWords) + 28.0 > In + Iw {
+		if Rx + C.text_width(RepWords) + 32.0 > In + Iw {
 			Rx = In
-			At += 64.0 * big
+			At += 74.0 * big
 		}
 		double Rw = choice Rx, At, "Repeats", RepWords, "repeats"
 		Rx += Rw + 12.0
-		str RemWords = events.remind_words(Draft.Remind) + " ▾"
-		C.set_font sans(13)
-		if Rx + C.text_width(RemWords) + 28.0 > In + Iw {
+		str RemWords = remind_words + " ▾"
+		C.set_font sans(15)
+		if Rx + C.text_width(RemWords) + 32.0 > In + Iw {
 			Rx = In
-			At += 64.0 * big
+			At += 74.0 * big
 		}
 		choice Rx, At, "Reminder", RemWords, "remind"
-		At += 64.0 * big
+		At += 74.0 * big
 		// an alarm: more than a notification (rung, Stop or Snooze)
 		look.switch C, In, At + 2.0, Draft.Alarm
-		C.set_font sans(13)
+		C.set_font sans(15)
 		C.set_color Draft.Alarm ? ACCENT : TEXT
-		C.write In + 46.0, At + 2.0, "Alarm"
-		C.set_font sans(11)
+		C.write In + 50.0, At, "Alarm"
+		zone_add In, At - 6.0, Iw, 34.0 * big, "alarm", 0, ""
+		At += 28.0 * big
+		C.set_font sans(12)
 		C.set_color SUBTEXT
-		str AlarmSays = !desktop.alarms_ring ? "Alarms ring with Cabpatch's bar (cabbar), which isn't running" : (Draft.Remind > 0 ? "Rung " + events.remind_words(Draft.Remind).lower + ", Stop or Snooze" : "Rung as it starts, Stop or Snooze")
-		C.write In + 104.0, At + 4.0, look.fitted(C, AlarmSays, Iw - 110.0)
-		zone_add In, At - 4.0, Iw, 30.0, "alarm", 0, ""
-		At += 40.0 * big
+		str AlarmSays = ""
+		if !desktop.alarms_ring {
+			AlarmSays = "Alarms ring with Cabpatch's bar (cabbar), which isn't running"
+		} else if all_day {
+			AlarmSays = Draft.Remind >= 1440 ? "Rung " + events.remind_words_all_day(Draft.Remind).lower + " (a whole day's: from 9am), Stop or Snooze" : "Rung at 9am on the day (a whole day's), Stop or Snooze"
+		} else {
+			AlarmSays = Draft.Remind > 0 ? "Rung " + events.remind_words(Draft.Remind).lower + " it starts, Stop or Snooze" : "Rung as it starts, Stop or Snooze"
+		}
+		AlarmSays = AlarmSays.replace "before it starts", "before"
+		At = para(In, At, Iw, AlarmSays, 18.0 * big) + 14.0
 		if Draft.Repeats.length > 0 {
-			field In, At, Iw / 2.0, "Until (empty: for ever)", F_UNTIL, "for ever"
-			At += 64.0 * big
+			field In, At, Iw, "Until (empty: for ever)", F_UNTIL, "for ever"
+			At += 74.0 * big
 		}
 		// whose (with a household): a person's, shared or only theirs
 		if People.length > 1 || shared {
 			double Ww = choice In, At, "Whose", name_of(Draft.Person) + " ▾", "whose"
 			if shared {
 				double Px = In + Ww + 24.0
-				C.set_font sans(12)
+				C.set_font sans(13)
 				C.set_color SUBTEXT
-				C.write Px, At, "Only theirs (not the household's)"
-				look.switch C, Px, At + 24.0, Draft.Private
-				zone_add Px, At + 18.0, 200.0, 32.0, "private", 0, ""
+				C.write Px, At, "Only theirs"
+				bool Own = Draft.Private
+				double Oy = At + 28.0 * big
+				look.switch C, Px, Oy, Own
+				zone_add Px, At + 18.0, 200.0, 40.0 * big, "private", 0, ""
 			}
-			At += 64.0 * big
+			At += 74.0 * big
 		}
 		// its calendar
-		C.set_font sans(12)
+		C.set_font sans(13)
 		C.set_color SUBTEXT
 		C.write In, At, "Calendar"
 		double Kx = In
+		double Ky = At + 8.0 + 17.0 * big
+		double Kh = 38.0 * big
 		for i in Calendars.length {
 			bool On = Calendars[i].Name == Draft.Calendar
-			C.set_font sans(13)
-			double Kw = C.text_width(Calendars[i].Name) + 40.0
-			str Fill = On ? FIELD.copy : (under(Kx, At + 18.0, Kw, 32.0) ? BORDER.copy : CARD.copy)
+			C.set_font sans(15)
+			double Cw2 = C.text_width(Calendars[i].Name) + 44.0
+			if Kx + Cw2 > In + Iw && Kx > In {
+				Kx = In
+				Ky += Kh + 8.0
+			}
+			str Fill = On ? FIELD.copy : (under(Kx, Ky, Cw2, Kh) ? TRACK.copy : "@button")
 			C.set_color Fill
-			C.fill_round_rectangle Kx, At + 18.0, Kw, 32.0, look.control_radius
+			C.fill_round_rectangle Kx, Ky, Cw2, Kh, look.control_radius
 			if On {
 				C.set_color Calendars[i].Color
-				C.set_line_width 1.5
-				C.round_rectangle Kx + 0.75, At + 18.75, Kw - 1.5, 30.5, look.control_radius
+				C.set_line_width 2.0
+				C.round_rectangle Kx + 1.0, Ky + 1.0, Cw2 - 2.0, Kh - 2.0, look.control_radius
 			}
 			C.set_color Calendars[i].Color
-			C.fill_circle Kx + 15.0, At + 34.0, 5.0
+			C.fill_circle Kx + 16.0, Ky + Kh / 2.0, 5.0
 			C.set_color TEXT
-			C.write Kx + 27.0, At + 25.0, Calendars[i].Name
-			zone_add Kx, At + 18.0, Kw, 32.0, "pick calendar", (int)i, ""
-			Kx += Kw + 8.0
+			C.write Kx + 29.0, Ky + (Kh - 15.0 * big * 1.3) / 2.0, Calendars[i].Name
+			zone_add Kx, Ky, Cw2, Kh, "pick calendar", (int)i, ""
+			Kx += Cw2 + 8.0
 		}
-		At += 64.0
+		At = Ky + Kh + 18.0
 		field In, At, Iw, "Where", F_PLACE, "the studio"
-		At += 64.0
+		At += 74.0 * big
 		field In, At, Iw, "Notes", F_NOTES, "bring the Grade 3 book"
+		At += 74.0 * big
+		CardTall = At + CardScroll - Top
+		C.unclip
+		ClipTop = -1.0e9
+		ClipBottom = 1.0e9
+		// (a fade at its foot, when there's more below)
+		if CardScroll < CardTall - CardRoom - 1.0 {
+			C.set_color SUBTEXT
+			look.write_centered C, X + Cw / 2.0, Bottom - 4.0, "⌄"
+		}
+		// (the field the keys go to, scrolled into sight)
+		if CardToField && FieldTop > -1.0 {
+			CardToField = false
+			if FieldBottom > Bottom - 8.0 {
+				CardScroll += FieldBottom - Bottom + 8.0
+				C.redraw
+			} else if FieldTop < Top {
+				CardScroll -= Top - FieldTop + 4.0
+				C.redraw
+			}
+		}
 		// what's wrong, and the buttons
-		double Fy = Y + Ch - 56.0
+		double Fy = Y + Ch - Bh - 16.0
 		if EditProblem.length > 0 {
-			C.set_font sans(12)
+			C.set_font sans(13)
 			C.set_color "@danger"
 			str Fitted = look.fitted C, EditProblem, Iw
-			C.write In, Fy - 26.0, Fitted
+			C.write In, Fy - 24.0 * big, Fitted
 		}
 		double Bx = X + Cw - 24.0
-		C.set_font bold(13)
-		double Sw = C.text_width("Save") + 36.0
+		C.set_font bold(15)
+		double Sw = C.text_width("Save") + 44.0
 		Bx -= Sw
 		C.set_color ACCENT
-		C.fill_round_rectangle Bx, Fy, Sw, 36.0, look.control_radius
+		C.fill_round_rectangle Bx, Fy, Sw, Bh, look.control_radius
 		C.set_color ON_ACCENT
-		C.write Bx + 18.0, Fy + 9.0, "Save"
-		zone_add Bx, Fy, Sw, 36.0, "save", 0, ""
-		C.set_font sans(13)
-		double Kw2 = C.text_width("Cancel") + 32.0
-		Bx -= Kw2 + 8.0
-		C.set_color under(Bx, Fy, Kw2, 36.0) ? BORDER : FIELD
-		C.fill_round_rectangle Bx, Fy, Kw2, 36.0, look.control_radius
+		C.write Bx + 22.0, Fy + (Bh - 15.0 * big * 1.3) / 2.0, "Save"
+		zone_add Bx, Fy, Sw, Bh, "save", 0, ""
+		C.set_font sans(15)
+		double Kw2 = C.text_width("Cancel") + 40.0
+		Bx -= Kw2 + 10.0
+		C.set_color under(Bx, Fy, Kw2, Bh) ? TRACK : "@button"
+		C.fill_round_rectangle Bx, Fy, Kw2, Bh, look.control_radius
 		C.set_color TEXT
-		C.write Bx + 16.0, Fy + 9.0, "Cancel"
-		zone_add Bx, Fy, Kw2, 36.0, "cancel", 0, ""
+		C.write Bx + 20.0, Fy + (Bh - 15.0 * big * 1.3) / 2.0, "Cancel"
+		zone_add Bx, Fy, Kw2, Bh, "cancel", 0, ""
 		if !IsNew {
-			str Del = SureDelete ? "Remove it? (again)" : "Remove"
-			double Dw = C.text_width(Del) + 32.0
-			str Fill = SureDelete ? "@danger" : (under(In, Fy, Dw, 36.0) ? BORDER.copy : FIELD.copy)
+			str Del = SureDelete ? "Remove it?" : "Remove"
+			double Dw = C.text_width(Del) + 40.0
+			str Fill = SureDelete ? "@danger" : (under(In, Fy, Dw, Bh) ? TRACK.copy : "@button")
 			C.set_color Fill
-			C.fill_round_rectangle In, Fy, Dw, 36.0, look.control_radius
+			C.fill_round_rectangle In, Fy, Dw, Bh, look.control_radius
 			C.set_color SureDelete ? ON_ACCENT : "@danger"
-			C.write In + 16.0, Fy + 9.0, Del
-			zone_add In, Fy, Dw, 36.0, "delete", 0, ""
+			C.write In + 20.0, Fy + (Bh - 15.0 * big * 1.3) / 2.0, Del
+			zone_add In, Fy, Dw, Bh, "delete", 0, ""
+		}
+		if Picking.length > 0 {
+			draw_picker
 		}
 	}
+
+	// words over lines W wide, from X, Y: where the next line would be
+	double para double X, double Y, double W, const str &Words, double Line {
+		str Now = ""
+		double At = Y
+		for Word in Words.split " " {
+			str Try = Now.length == 0 ? Word.copy : Now + " " + Word
+			if C.text_width(Try) > W && Now.length > 0 {
+				C.write X, At, Now
+				At += Line
+				Now = Word.copy
+			} else {
+				Now = Try.copy
+			}
+		}
+		if Now.length > 0 {
+			C.write X, At, Now
+			At += Line
+		}
+		return At
+	}
+
+	// ---- choosing a start or an end: wheels, a day's, an hour's, the
+	// minutes' (five at a time), and am or pm, turned by a finger (or the
+	// wheel, or the arrows), or tapped above or below
+
+	void open_picker const str &Which {
+		Picking = Which.copy
+		bool Start = Which == "start"
+		PickDay = Start ? StartDay : EndDay
+		PickMin = Start ? StartMin : EndMin
+		if !Start && PickMin < 0 && StartMin >= 0 {
+			PickMin = StartMin
+		}
+		PickCol = -1
+		PickKeyCol = 0
+		PickAcc = 0.0
+		Field = -1
+	}
+
+	int pick_cols {
+		return PickMin < 0 ? 1 : (Clock24 ? 3 : 4)
+	}
+
+	// a wheel turned by N steps
+	void pick_step int Col, int N {
+		if N == 0 {
+			return
+		}
+		if Col == 0 {
+			PickDay = PickDay + (long)N
+		} else if Col == 1 {
+			int H = PickMin / 60
+			int M = PickMin % 60
+			if Clock24 {
+				H = ((H + N) % 24 + 24) % 24
+			} else {
+				int Half = H >= 12 ? 12 : 0
+				H = ((H % 12 + N) % 12 + 12) % 12 + Half
+			}
+			PickMin = H * 60 + M
+		} else if Col == 2 {
+			int H = PickMin / 60
+			int M = PickMin % 60
+			M = (((M / 5 + N) % 12 + 12) % 12) * 5
+			PickMin = H * 60 + M
+		} else if Col == 3 {
+			if N % 2 != 0 {
+				PickMin = (PickMin + 720) % 1440
+			}
+		}
+		if Tells {
+			println "picked", events.day_text(PickDay), PickMin >= 0 ? events.time_text(PickMin) : "all day"
+		}
+	}
+
+	// what a wheel shows K rows from its middle
+	str pick_label int Col, int K {
+		if Col == 0 {
+			date D = PickDay + (long)K
+			date Today = dates.today
+			str Day = D == Today ? "Today" : D.format("ddd d mmm")
+			return D.year == Today.year ? Day : Day + " " + D.year.text
+		}
+		int H = PickMin / 60
+		int M = PickMin % 60
+		if Col == 1 {
+			if Clock24 {
+				int Hh = ((H + K) % 24 + 24) % 24
+				return Hh < 10 ? "0" + Hh.text : Hh.text
+			}
+			int Hh = ((H % 12 + K) % 12 + 12) % 12
+			return (Hh == 0 ? 12 : Hh).text
+		}
+		if Col == 2 {
+			int Mm = (((M / 5 + K) % 12 + 12) % 12) * 5
+			return Mm < 10 ? "0" + Mm.text : Mm.text
+		}
+		bool Pm = H >= 12
+		if K == 0 {
+			return Pm ? "pm" : "am"
+		}
+		return (K == 1 && !Pm) ? "pm" : ((K == -1 && Pm) ? "am" : "")
+	}
+
+	void draw_picker {
+		double W = (double)C.width
+		double H = (double)C.height
+		C.set_color "#00000080"
+		C.fill_rectangle 0.0, 0.0, W, H
+		zone_add 0.0, 0.0, W, H, "pick cancel", 0, ""
+		double Row = 46.0 * big
+		double Pw = W - 16.0 < 520.0 ? W - 16.0 : 520.0
+		double Bh = 44.0 * big
+		double Ph = 70.0 * big + Row * 5.0 + Bh + 40.0
+		double X = (W - Pw) / 2.0
+		double Y = H - Ph - 12.0
+		Y = Y < 12.0 ? 12.0 : Y
+		look.card_at C, X, Y, Pw, Ph
+		zone_add X, Y, Pw, Ph, "pick card", 0, ""
+		C.set_font bold(19)
+		C.set_color TEXT
+		C.write X + 24.0, Y + 18.0, Picking == "start" ? (all_day && EndDay <= StartDay ? "Day" : "Start") : "End"
+		C.set_font sans(14)
+		C.set_color ACCENT
+		str Says = PickDay.format(PickDay.year == dates.today.year ? "dddd d mmmm" : "dddd d mmmm yyyy") + (PickMin >= 0 ? ", " + events.shown_time(events.time_text(PickMin), Clock24) : "")
+		C.write X + 24.0, Y + 22.0 + 24.0 * big, look.fitted(C, Says, Pw - 48.0)
+		// the wheels: the middle row's what's chosen
+		double Wy = Y + 70.0 * big
+		double Mid = Wy + Row * 2.0
+		int Cols = pick_cols
+		double In = X + 16.0
+		double Iw = Pw - 32.0
+		C.set_color "@button"
+		C.fill_round_rectangle In, Mid, Iw, Row, look.control_radius
+		PickX.clear
+		PickW.clear
+		double DayW = Cols == 1 ? Iw : Iw * (Clock24 ? 0.5 : 0.44)
+		double Rest = (Iw - DayW) / (double)(Cols > 1 ? Cols - 1 : 1)
+		double Cx = In
+		for c in Cols {
+			double Cw = c == 0 ? DayW : Rest
+			PickX.add Cx
+			PickW.add Cw
+			for k in 5 {
+				int K = (int)k - 2
+				str L = pick_label((int)c, K)
+				if K == 0 {
+					C.set_font bold(17)
+					C.set_color (int)c == PickKeyCol && !gui.one_window ? ACCENT : TEXT
+				} else if K == -1 || K == 1 {
+					C.set_font sans(15)
+					C.set_color SUBTEXT
+				} else {
+					C.set_font sans(13)
+					C.set_color FAINT
+				}
+				double Ry = Wy + Row * (double)k
+				double Fs = (K == 0 ? 17.0 : (K == 2 || K == -2 ? 13.0 : 15.0)) * big * 1.3
+				look.write_centered C, Cx + Cw / 2.0, Ry + (Row - Fs) / 2.0, L
+				if L.length > 0 {
+					zone_add Cx, Ry, Cw, Row, "pick row", (int)c * 10 + (int)k, ""
+				}
+			}
+			Cx += Cw
+		}
+		PickY0 = Wy
+		PickRow = Row
+		// Cancel and Done
+		double By = Y + Ph - Bh - 16.0
+		double Bw = (Iw - 12.0) / 2.0
+		C.set_color under(In, By, Bw, Bh) ? TRACK : "@button"
+		C.fill_round_rectangle In, By, Bw, Bh, look.control_radius
+		C.set_font sans(15)
+		C.set_color TEXT
+		double Ty = By + (Bh - 15.0 * big * 1.3) / 2.0
+		look.write_centered C, In + Bw / 2.0, Ty, "Cancel"
+		zone_add In, By, Bw, Bh, "pick cancel", 0, ""
+		C.set_color ACCENT
+		C.fill_round_rectangle In + Bw + 12.0, By, Bw, Bh, look.control_radius
+		C.set_font bold(15)
+		C.set_color ON_ACCENT
+		look.write_centered C, In + Bw * 1.5 + 12.0, Ty, "Done"
+		zone_add In + Bw + 12.0, By, Bw, Bh, "pick done", 0, ""
+	}
+
+	// the wheel at X (-1: none)
+	int pick_col_at double X {
+		for c in PickX.length {
+			if X >= PickX[c] && X < PickX[c] + PickW[c] {
+				return (int)c
+			}
+		}
+		return -1
+	}
+
+	// the start or end chosen
+	void pick_done {
+		if Picking == "start" {
+			StartDay = PickDay
+			StartMin = PickMin
+			if !EndTouched || end_before_start {
+				end_after_start
+			}
+		} else {
+			EndDay = PickDay
+			EndMin = PickMin
+			EndTouched = true
+		}
+		EditProblem = end_before_start ? "It ends before it starts: choose its end again" : ""
+		Picking = ""
+		if Tells {
+			println "start", events.day_text(StartDay), StartMin, "end", events.day_text(EndDay), EndMin
+		}
+	}
+
+	bool end_before_start {
+		if EndDay < StartDay {
+			return true
+		}
+		return StartMin >= 0 && EndDay == StartDay && EndMin <= StartMin
+	}
+
+	// its end, an hour after its start (the start's day, for the whole day)
+	void end_after_start {
+		if StartMin < 0 {
+			EndDay = StartDay
+			EndMin = -1
+			return
+		}
+		int T = StartMin + 60
+		EndDay = StartDay + (long)(T / 1440)
+		EndMin = T % 1440
+		EndTouched = false
+	}
+
+	void picker_panned double Dx, double Dy {
+		long Now = gui.now_ms
+		if Now - PickPanAt > 250 {
+			PickCol = pick_col_at((double)C.mouse_x)
+			PickAcc = 0.0
+		}
+		PickPanAt = Now
+		if PickCol < 0 {
+			return
+		}
+		PickAcc += Dy
+		while PickAcc > PickRow / 2.0 {
+			pick_step PickCol, -1
+			PickAcc -= PickRow
+		}
+		while PickAcc < -PickRow / 2.0 {
+			pick_step PickCol, 1
+			PickAcc += PickRow
+		}
+		C.redraw
+	}
+
+	void click_picker const str &What, int N {
+		if What == "pick done" {
+			pick_done
+		} else if What == "pick cancel" {
+			Picking = ""
+		} else if What == "pick row" {
+			pick_step N / 10, N % 10 - 2
+		}
+	}
+
+	void typed_in_picker const str &K {
+		int Cols = pick_cols
+		if K == "escape" {
+			Picking = ""
+		} else if K == "enter" {
+			pick_done
+		} else if K == "up" {
+			pick_step PickKeyCol, -1
+		} else if K == "down" {
+			pick_step PickKeyCol, 1
+		} else if K == "left" || K == "shift+tab" {
+			PickKeyCol = (PickKeyCol + Cols - 1) % Cols
+		} else if K == "right" || K == "tab" {
+			PickKeyCol = (PickKeyCol + 1) % Cols
+		}
+	}
+
 
 	// ---- menus: a card of choices over the rest, under where it was asked
 
@@ -1708,6 +2158,7 @@ object life : gui.window {
 		PopY = (double)C.mouse_y + 12.0
 		C.redraw
 	}
+
 
 	void draw_pop {
 		C.set_font sans(14)
@@ -1746,7 +2197,7 @@ object life : gui.window {
 			list str Kinds = {"", "daily", "weekdays", "weekly", "fortnightly", "monthly", "yearly"}
 			Draft.Repeats = Kinds[N].copy
 		} else if For == "remind" {
-			list int Kinds = {-1, 0, 5, 10, 15, 30, 60, 120, 1440}
+			list int Kinds = remind_kinds
 			Draft.Remind = Kinds[N]
 		} else if For == "kind" {
 			Draft.Kind = N == 1 ? "day" : ""
@@ -1900,11 +2351,17 @@ object life : gui.window {
 			C.write In + 18.0, At + 9.0 * big, "Join your sync"
 			zone_add In, At, Jw, 36.0 * big, "joinsync", 0, ""
 			double Sw = C.text_width("Scan its QR code") + 36.0
-			C.set_color FIELD
-			C.fill_round_rectangle In + Jw + 12.0, At, Sw, 36.0 * big, look.control_radius
+			// (under it, where there isn't room beside it)
+			double Sx = In + Jw + 12.0
+			if Sx + Sw > In + Iw {
+				Sx = In
+				At += 44.0 * big
+			}
+			C.set_color "@button"
+			C.fill_round_rectangle Sx, At, Sw, 36.0 * big, look.control_radius
 			C.set_color TEXT
-			C.write In + Jw + 30.0, At + 9.0 * big, "Scan its QR code"
-			zone_add In + Jw + 12.0, At, Sw, 36.0 * big, "scansync", 0, ""
+			C.write Sx + 18.0, At + 9.0 * big, "Scan its QR code"
+			zone_add Sx, At, Sw, 36.0 * big, "scansync", 0, ""
 			At += 52.0 * big
 		} else {
 			// an invitation: made (its code, to give), or one taken (a code typed)
@@ -1936,16 +2393,19 @@ object life : gui.window {
 			if !shared {
 				field In, At, Iw - 100.0, "Or join theirs, with their code", F_CODE, "K7QM-4XPA-9TRD"
 				C.set_font bold(13)
-				C.set_color FIELD
-				C.fill_round_rectangle In + Iw - 88.0, At + 18.0, 88.0, 36.0, look.control_radius
+				double Jy = At + 8.0 + 17.0 * big
+				double Jh = 38.0 * big
+				C.set_color "@button"
+				C.fill_round_rectangle In + Iw - 88.0, Jy, 88.0, Jh, look.control_radius
 				C.set_color TEXT
-				look.write_centered C, In + Iw - 44.0, At + 27.0, "Join"
-				zone_add In + Iw - 88.0, At + 18.0, 88.0, 36.0, "join", 0, ""
+				double Ty = Jy + (Jh - 13.0 * big * 1.3) / 2.0
+				look.write_centered C, In + Iw - 44.0, Ty, "Join"
+				zone_add In + Iw - 88.0, Jy, 88.0, Jh, "join", 0, ""
 				At += 64.0 * big
 			} else {
 				C.set_font sans(13)
 				double Lw = C.text_width("Leave the household") + 32.0
-				C.set_color FIELD
+				C.set_color "@button"
 				C.fill_round_rectangle In, At, Lw, 36.0, look.control_radius
 				C.set_color "@danger"
 				C.write In + 16.0, At + 9.0, "Leave the household"
@@ -2176,12 +2636,27 @@ object life : gui.window {
 		C.redraw
 	}
 
+	// the reminders it may have: a whole day's from 9am, on the day or before
+	list int remind_kinds {
+		if all_day {
+			list int K = {-1, 0, 1440, 2880, 10080}
+			return K
+		}
+		list int K = {-1, 0, 5, 10, 15, 30, 60, 120, 1440}
+		return K
+	}
+
 	void click_card const str &What, int N {
+		if Picking.length > 0 {
+			click_picker What, N
+			return
+		}
 		if What == "outside" {
 			Editing = false
 		} else if What == "field" {
 			Field = N
 			Fresh = true
+			CardToField = true
 		} else if What == "save" {
 			save_draft
 		} else if What == "cancel" {
@@ -2201,10 +2676,10 @@ object life : gui.window {
 			pop_up "repeats", Words, On
 		} else if What == "remind" {
 			list str Words
-			list int Kinds = {-1, 0, 5, 10, 15, 30, 60, 120, 1440}
+			list int Kinds = remind_kinds
 			int On = 0
 			for i in Kinds.length {
-				Words.add events.remind_words(Kinds[i])
+				Words.add all_day ? events.remind_words_all_day(Kinds[i]) : events.remind_words(Kinds[i])
 				if Kinds[i] == Draft.Remind {
 					On = (int)i
 				}
@@ -2227,19 +2702,29 @@ object life : gui.window {
 			Draft.Private = !Draft.Private
 		} else if What == "alarm" {
 			Draft.Alarm = !Draft.Alarm
+		} else if What == "pick start" {
+			open_picker "start"
+		} else if What == "pick end" {
+			open_picker "end"
 		} else if What == "all day" {
-			bool AllDay = Draft.Starts.length == 0 && Typed[F_STARTS].length == 0
-			if AllDay {
-				Draft.Starts = "09:00"
-				Draft.Ends = "10:00"
-				Typed[F_STARTS] = events.shown_time "09:00", Clock24
-				Typed[F_ENDS] = events.shown_time "10:00", Clock24
+			// (the whole of one day; or from 9am, an hour, on its first)
+			if StartMin < 0 {
+				StartMin = 9 * 60
+				end_after_start
+				if Draft.Remind >= 1440 {
+					Draft.Remind = 10
+				} else if Draft.Remind == 0 {
+					Draft.Remind = 10
+				}
 			} else {
-				Draft.Starts = ""
-				Draft.Ends = ""
-				Typed[F_STARTS] = ""
-				Typed[F_ENDS] = ""
+				StartMin = -1
+				EndMin = -1
+				EndDay = StartDay
+				if Draft.Remind > 0 && Draft.Remind < 1440 {
+					Draft.Remind = 0
+				}
 			}
+			EditProblem = ""
 		} else if What == "pick calendar" {
 			Draft.Calendar = Calendars[N].Name.copy
 		}
@@ -2248,6 +2733,15 @@ object life : gui.window {
 	void wheeled {
 		double Steps = C.wheel_steps
 		if Editing {
+			if Picking.length > 0 {
+				int Col = pick_col_at((double)C.mouse_x)
+				if Col >= 0 {
+					pick_step Col, Steps > 0.0 ? -1 : 1
+				}
+			} else {
+				CardScroll -= Steps * 48.0
+			}
+			C.redraw
 			return
 		}
 		if View == "week" {
@@ -2334,6 +2828,10 @@ object life : gui.window {
 	}
 
 	void typed_in_card const str &K {
+		if Picking.length > 0 {
+			typed_in_picker K
+			return
+		}
 		if K == "escape" {
 			Editing = false
 			return
@@ -2342,9 +2840,18 @@ object life : gui.window {
 			save_draft
 			return
 		}
+		// (its start and end: ctrl+d and ctrl+e, chosen on wheels)
+		if K == "ctrl+d" {
+			open_picker "start"
+			return
+		}
+		if K == "ctrl+e" && Draft.Kind != "day" && (StartMin >= 0 || EndDay > StartDay) {
+			open_picker "end"
+			return
+		}
 		if K == "tab" || K == "shift+tab" {
-			bool AllDay = Draft.Starts.length == 0 && Typed[F_STARTS].length == 0
-			list int Order = {F_TITLE, F_DAY, F_STARTS, F_ENDS, F_UNTIL, F_PLACE, F_NOTES}
+			CardToField = true
+			list int Order = {F_TITLE, F_UNTIL, F_PLACE, F_NOTES}
 			int At = 0
 			for i in Order.length {
 				if Order[i] == Field {
@@ -2354,7 +2861,7 @@ object life : gui.window {
 			for k in Order.length {
 				At = (At + (K == "tab" ? 1 : (int)Order.length - 1)) % (int)Order.length
 				int F = Order[At]
-				bool Skip = (AllDay && (F == F_STARTS || F == F_ENDS)) || (Draft.Repeats.length == 0 && F == F_UNTIL)
+				bool Skip = Draft.Repeats.length == 0 && F == F_UNTIL
 				if !Skip {
 					Field = F
 					Fresh = true
