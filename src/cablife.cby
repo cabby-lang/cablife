@@ -899,6 +899,11 @@ object life : gui.window {
 			return
 		}
 		Zones.add zone{.X = X, .Y = Top, .W = W, .H = Bot - Top, .What = What.copy, .N = N, .Day = Day.copy}
+		// (lit with the mouse over it: it does something when clicked; not
+		// a card's back, what's outside it, an hour's column, or a field)
+		if What != "outside" && What != "card" && What != "pick card" && What != "hour" && What != "field" {
+			C.clickable X, Top, W, Bot - Top
+		}
 	}
 
 	bool under double X, double Y, double W, double H {
