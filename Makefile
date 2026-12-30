@@ -61,4 +61,8 @@ uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/bin/cablife $(DESTDIR)$(PREFIX)/share/applications/cablife.desktop \
 		$(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/cablife.svg
 
-.PHONY: all apk check test install uninstall
+.PHONY: all apk check test install uninstall clean
+
+clean:
+	rm -f cablife cablife.apk
+	rm -rf shots CabLife.app
