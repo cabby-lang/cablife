@@ -66,3 +66,9 @@ uninstall:
 clean:
 	rm -f cablife cablife.apk
 	rm -rf shots CabLife.app
+
+# A newer Cabby: the programs built again with it. Each carries Cabby's
+# runtime inside it, so a fix in Cabby (a library's, the gui's) reaches a
+# program only when it's built again, not when only Cabby is.
+CABBY_BUILT := $(firstword $(shell command -v $(CABBY) 2>/dev/null))
+cablife apk: $(CABBY_BUILT)
