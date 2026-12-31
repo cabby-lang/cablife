@@ -48,11 +48,14 @@ grep -q '"title":"Choir"' "$EVENTS" || fail "Choir kept"
 ok "a new event on its card: what, and its start on wheels (its end an hour on), saved"
 
 # over two days: its end (Ctrl+E) a day later; and the days it's on, each
-# its own part: from its time on the first, until its time on the last
-run "key n; wait 50; $(keys 'Camp') key ctrl+d; wait 50; key down; key enter; wait 50; key ctrl+e; wait 50; key down; key enter; wait 50; key enter; wait 100; key w; wait 50; $(shot two-days)"
+# its own part: from its time on the first, until its time on the last.
+# It clashes with tomorrow's lesson at 4pm: said on the card, at the first
+# Save; saved at the second
+run "key n; wait 50; $(keys 'Camp') key ctrl+d; wait 50; key down; key enter; wait 50; key ctrl+e; wait 50; key down; key enter; wait 50; key enter; wait 100; $(shot clash) key enter; wait 100; key w; wait 50; $(shot two-days)"
+grep -q "^clash Lesson with Ada ($(date -d '+1 day' '+%a %-d %b'), 4pm)" "$WORK/out" || fail "a clash said: Camp, over tomorrow's lesson ($(grep clash "$WORK/out"))"
 grep -q "^saved Camp $(date -d '+1 day' +%Y-%m-%d) 09:00" "$WORK/out" || fail "over two days: Camp saved"
 grep -q '"title":"Camp".*"long":2' "$EVENTS" || fail "over two days: kept as two ($(grep Camp "$EVENTS"))"
-ok "an event over two days: from its start on the first, until its end on the last"
+ok "an event over two days: from its start on the first, until its end on the last; its clash said, then saved anyway"
 
 # menus that pop up: Repeats (at 440,250 on the card), Weekly (its fourth)
 run "key n; wait 50; $(keys 'Piano') press 1 470 357; wait 50; $(shot repeats-menu) press 1 500 515; wait 50; $(shot repeats-chosen) key enter; wait 100"
@@ -68,7 +71,9 @@ grep -q '"title":"Ada birthday".*"kind":"day"' "$EVENTS" || fail "a special day 
 ok "a special day: the whole day, every year"
 
 # all day: its switch (its times, and its end, taken away)
-run "key n; wait 50; $(keys 'Recital') press 1 783 172; wait 50; $(shot allday-card) key enter; wait 100"
+# (the whole day's in the way of Piano at 9: said, then saved anyway)
+run "key n; wait 50; $(keys 'Recital') press 1 783 172; wait 50; $(shot allday-card) key enter; wait 100; key enter; wait 100"
+grep -q '^clash Piano ' "$WORK/out" || fail "All day: its clash with Piano said"
 grep -q '^saved Recital [0-9-]* *$' "$WORK/out" || fail "All day: Recital saved with no time"
 ok "all day: a switch on the card"
 
@@ -77,10 +82,24 @@ run "press 1 196 489; wait 50; key ctrl+a; $(keys 'Thomas') $(shot people) key e
 grep -q '"name":"Thomas"' "$XDG_DATA_HOME/cablife/people.json" || fail "your name kept ($(cat "$XDG_DATA_HOME/cablife/people.json" 2>/dev/null))"
 ok "people: your name, kept"
 
+# a household of two (Harmony added to people.json): a visit over five
+# whole days, in the background (What it is: its third), for you both
+# (Whose: Harmony tapped on): saved at the first Save, clashing with
+# nothing (tomorrow's lesson is in its days)
+sed -i 's/]$/,{"id":"h-harmony","name":"Harmony","color":"#f5c2e7","changed":1}]/' "$XDG_DATA_HOME/cablife/people.json"
+run "key n; wait 50; $(keys 'Mum and Dad here') press 1 783 172; wait 50; key ctrl+e; wait 50; key down; key down; key down; key down; key enter; wait 50; press 1 337 357; wait 50; $(shot background-menu) press 1 600 486; wait 50; press 1 505 565; wait 50; $(shot background-card) key enter; wait 100; $(shot background)"
+grep -q '^chose kind 2$' "$WORK/out" || fail "What it is: in the background chosen"
+grep -q '^clash' "$WORK/out" && fail "in the background: nothing clashes with it"
+grep -q '"title":"Mum and Dad here".*"long":5' "$EVENTS" || fail "the visit kept over five days ($(grep 'Mum and Dad' "$EVENTS"))"
+grep -q '"title":"Mum and Dad here".*"kind":"free"' "$EVENTS" || fail "the visit kept in the background"
+grep -q '"title":"Mum and Dad here".*"person":"[^",]*,h-harmony"' "$EVENTS" || fail "the visit kept as you both's ($(grep -o '"person":"[^"]*"' "$EVENTS" | tail -1))"
+ok "in the background: five days, for you both, in nobody's way"
+
 # an alarm (the card's Alarm switch): kept for the desktop's ringer, at
 # its reminder's time; and one ringing (as a phone's app is opened by one):
-# Snooze sets it again, five minutes on
-run "key n; wait 50; $(keys 'Practice') key ctrl+d; wait 50; key down; $PICK7PM key enter; wait 50; press 1 311 400; wait 50; $(shot alarm-card) key enter; wait 100"
+# Snooze sets it again, five minutes on. (It's in Camp's time: saved at
+# the second Save)
+run "key n; wait 50; $(keys 'Practice') key ctrl+d; wait 50; key down; $PICK7PM key enter; wait 50; press 1 311 400; wait 50; $(shot alarm-card) key enter; wait 100; key enter; wait 100"
 ALARM=$(grep -l '^title Practice' "$XDG_DATA_HOME"/alarms/cablife-*.alarm 2>/dev/null | head -1)
 [ -n "$ALARM" ] || fail "an alarm: kept for the desktop's ringer ($(ls "$XDG_DATA_HOME/alarms" 2>&1))"
 Id=$(sed -n 's/^id //p' "$ALARM")
@@ -100,7 +119,7 @@ ok "on a phone: the week's > and menu (with its hours scrolled), and a swipe to 
 # on a phone with its keyboard up (the window shorter, 412 by 520): the
 # card's middle scrolls (a finger drawn up it), the field typed in comes
 # into sight above the keyboard (Notes, by Tab), and Save stays at its foot
-CABBY_GUI_PHONE=412x520 run "press 1 356 464; wait 80; $(keys 'Gig') pan 1 0 -300; wait 50; $(shot phone-scrolled) key tab; key tab; $(keys 'bring the amp') wait 50; $(shot phone-notes) press 1 340 465; wait 100"
+CABBY_GUI_PHONE=412x520 run "press 1 356 464; wait 80; $(keys 'Gig') pan 1 0 -300; wait 50; $(shot phone-scrolled) key tab; key tab; $(keys 'bring the amp') wait 50; $(shot phone-notes) press 1 340 465; wait 100; $(shot phone-clash) press 1 340 465; wait 100"
 grep -q '^saved Gig ' "$WORK/out" || fail "on a phone, with its keyboard: Save at the card's foot ($(grep -E '^zone|^saved' "$WORK/out" | tail -4))"
 grep -q '"title":"Gig".*"notes":"bring the amp"' "$EVENTS" || fail "on a phone, with its keyboard: Notes typed in, scrolled to"
 ok "on a phone, with its keyboard up: the card scrolls, the field typed in in sight, Save at its foot"
@@ -109,7 +128,7 @@ ok "on a phone, with its keyboard up: the card scrolls, the field typed in in si
 # on a phone (a pretend one: CABBY_GUI_PHONE): no side, the week as three
 # days, and a round + for a new event, at the foot (412 by 860: its middle
 # at 356, 804), its card fitting the screen
-CABBY_GUI_PHONE=412x860 run "$(shot phone-month) key w; wait 50; $(shot phone-week) key g; wait 50; $(shot phone-agenda) press 1 356 804; wait 50; $(keys 'Lunch') $(shot phone-card) key enter; wait 100; press 1 360 26; wait 50; $(shot phone-menu) press 1 300 72; wait 50; $(shot phone-people)"
+CABBY_GUI_PHONE=412x860 run "$(shot phone-month) key w; wait 50; $(shot phone-week) key g; wait 50; $(shot phone-agenda) press 1 356 804; wait 50; $(keys 'Lunch') $(shot phone-card) key enter; wait 100; key enter; wait 100; press 1 360 26; wait 50; $(shot phone-menu) press 1 300 72; wait 50; $(shot phone-people)"
 grep -q '^chose menu 0$' "$WORK/out" || fail "on a phone: the menu (at the bar's right), People…"
 grep -q '^saved Lunch' "$WORK/out" || fail "on a phone: the round + for a new event, saved"
 ok "on a phone: no side, three days in the week, a round + for a new event"
