@@ -25,8 +25,8 @@ struct event {
 	int Remind = -1  // minutes before it starts that it's said (-1: it isn't)
 	str Place
 	str Notes
-	str Kind         // "": an event; "day": a special day (a birthday, an anniversary): red, the whole day, in nobody's way
-	str Person       // whose it is (a person's id): their color, in a household
+	str Kind         // "": an event; "day": a special day (a birthday, an anniversary): red, the whole day, in nobody's way; "free": in the background (shown, but you're free: nothing clashes with it)
+	str Person       // whose it is (a person's id), or several's ("a,b"): the first's color, in a household
 	bool Private     // kept to its person's own account, not the household's
 	bool Alarm       // an alarm, rung at its reminder's time (or as it starts), more than a notification
 	long Changed     // when it was last changed: seconds since 1970
@@ -265,6 +265,95 @@ str events.read_day const str &Typed {
 	return events.day_text dates.read_loosely(T)
 }
 
+// ---- whose it is
+
+// the people it's for (their ids; none: it's from before households)
+list str events.persons const event &E {
+	list str Out
+	for P in E.Person.split "," {
+		if P.trim.length > 0 {
+			Out.add P.trim
+		}
+	}
+	return Out
+}
+
+// whether it's P's (one of those it's for; or nobody's said: anyone's)
+bool events.for_person const event &E, const str &P {
+	list str Ps = events.persons E
+	return Ps.length == 0 || P.length == 0 || Ps.contains(P)
+}
+
+// whether two are for any of the same people
+bool events.share_person const event &A, const event &B {
+	list str Pa = events.persons A
+	list str Pb = events.persons B
+	if Pa.length == 0 || Pb.length == 0 {
+		return true
+	}
+	for P in Pa {
+		if Pb.contains P {
+			return true
+		}
+	}
+	return false
+}
+
+// ---- clashes
+
+// whether it's in anybody's way: an event is; a special day, and one in
+// the background, aren't
+bool events.in_the_way const event &E {
+	return E.Kind != "day" && E.Kind != "free" && !E.Gone
+}
+
+// what E clashes with: another of the same people's, in the way, at the
+// same time, over E's days (and, if it repeats, its times in the next
+// year). Each "Title (Tue 5 Jan, 4:00pm)", Most at most. A whole day's is
+// in the way all day.
+list str events.clashes const list event &All, const event &E, int Most, bool Clock24 {
+	list str Out
+	if !events.in_the_way(E) || !events.is_day(E.Day) {
+		return Out
+	}
+	date First = events.day E.Day
+	int Span = E.Long > 1 ? E.Long : 1
+	long Last = E.Repeats.length > 0 ? 366 : (long)Span
+	for k in Last {
+		date D = First + (long)k
+		int Nth = events.day_of E, D
+		if Nth < 0 {
+			continue
+		}
+		int From = events.from_on E, Nth
+		int To = events.to_on E, Nth
+		From = From < 0 ? 0 : From
+		To = To < 0 ? 1440 : To
+		for i in All.length {
+			if All[i].Id == E.Id || !events.in_the_way(All[i]) || !events.share_person(All[i], E) {
+				continue
+			}
+			int N2 = events.day_of All[i], D
+			if N2 < 0 {
+				continue
+			}
+			int F2 = events.from_on All[i], N2
+			int T2 = events.to_on All[i], N2
+			bool Whole2 = F2 < 0
+			F2 = F2 < 0 ? 0 : F2
+			T2 = T2 < 0 ? 1440 : T2
+			if From < T2 && F2 < To {
+				str When = Whole2 ? "all day" : events.shown_time(events.time_text(F2), Clock24)
+				Out.add All[i].Title + " (" + D.format("ddd d mmm") + ", " + When + ")"
+				if (int)Out.length >= Most {
+					return Out
+				}
+			}
+		}
+	}
+	return Out
+}
+
 // ---- when it happens
 
 // whether an event happens on a day (a whole-day one of several days: on
@@ -350,7 +439,7 @@ int events.to_on const event &E, int Nth {
 // several), "Until 11am" (its last), "All day"
 str events.when_words const event &E, int From, int To, bool Clock24 {
 	if From < 0 {
-		return E.Kind == "day" ? "Special day" : "All day"
+		return E.Kind == "day" ? "Special day" : (E.Kind == "free" ? "In the background" : "All day")
 	}
 	if To >= 1440 {
 		return "From " + events.shown_time(events.time_text(From), Clock24)

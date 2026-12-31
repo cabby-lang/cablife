@@ -71,6 +71,7 @@ object life : gui.window {
 	int Field
 	bool Fresh               // the field's just been gone to: what's typed replaces it
 	str EditProblem
+	str ClashWarned   // the event (as it was saved) last warned of its clashes: saved again as it is, kept
 	bool SureDelete
 	// its start and end (their times: -1, the whole day)
 	date StartDay
@@ -317,6 +318,7 @@ object life : gui.window {
 		IsNew = New
 		Editing = true
 		EditProblem = ""
+		ClashWarned = ""
 		SureDelete = false
 		Typed[F_TITLE] = Draft.Title.copy
 		StartDay = events.is_day(Draft.Day) ? events.day(Draft.Day) : dates.today
@@ -370,6 +372,25 @@ object life : gui.window {
 			EditProblem = Why.copy
 			C.redraw
 			return
+		}
+		// (a clash with another of the same people's: said, once; saved
+		// again as it is, kept)
+		str Seen = Draft.Day + "|" + Draft.Starts + "|" + Draft.Ends + "|" + Draft.Long.text + "|" + Draft.Repeats + "|" + Draft.Until + "|" + Draft.Person + "|" + Draft.Kind
+		if Seen != ClashWarned {
+			list str Clash = events.clashes Events, Draft, 3, Clock24
+			if Clash.length > 0 {
+				ClashWarned = Seen.copy
+				str Lines = "Clashes with " + Clash[0]
+				for k in Clash.length - 1 {
+					Lines += "\nand " + Clash[k + 1]
+				}
+				EditProblem = Lines + "\nSave again to keep it anyway"
+				if Tells {
+					println "clash", Clash[0]
+				}
+				C.redraw
+				return
+			}
 		}
 		Draft.Changed = events.now_seconds
 		Draft.Gone = false
@@ -575,7 +596,7 @@ object life : gui.window {
 			own_color
 			if Tells {
 				for E in Events {
-					if !E.Gone && !Hidden.contains(E.Person) {
+					if !E.Gone && !hidden_event(E) {
 						println "shown", E.Day, E.Title
 					}
 				}
@@ -827,7 +848,8 @@ object life : gui.window {
 			return "@danger"
 		}
 		if People.length > 1 {
-			int P = person_at Events[I].Person
+			list str Ps = events.persons Events[I]
+			int P = Ps.length > 0 ? person_at(Ps[0]) : -1
 			if P >= 0 {
 				return People[P].Color.copy
 			}
@@ -835,11 +857,40 @@ object life : gui.window {
 		return color_of Events[I].Calendar
 	}
 
+	// whether it's hidden here: every one of those it's for hidden
+	bool hidden_event const event &E const {
+		list str Ps = events.persons E
+		if Ps.length == 0 {
+			return Hidden.contains E.Person
+		}
+		for P in Ps {
+			if !Hidden.contains(P) {
+				return false
+			}
+		}
+		return true
+	}
+
+	// those it's for, by name ("you & Harmony"), you said as "you"
+	str names_for const str &Persons const {
+		str Out
+		for P in Persons.split "," {
+			if P.trim.length == 0 {
+				continue
+			}
+			if Out.length > 0 {
+				Out += " & "
+			}
+			Out += P.trim == Me ? "you" : name_of(P.trim)
+		}
+		return Out
+	}
+
 	// what's on a day, without those of people hidden here
 	list happening on_day date D {
 		list happening Out
 		for H in events.on_day Events, Calendars, D {
-			if !Hidden.contains(Events[H.Event].Person) {
+			if !hidden_event(Events[H.Event]) {
 				Out.add H.copy
 			}
 		}
@@ -1090,6 +1141,7 @@ object life : gui.window {
 				C.set_color ACCENT
 				C.set_line_width 1.5
 				C.round_rectangle Ax + 0.75, Y + 0.75, Aw - 1.5, 34.5, look.control_radius
+				C.set_typing_at Ax, Y, Aw, 36.0
 			}
 			C.set_color Adding ? ACCENT : SUBTEXT
 			C.set_line_width 2.0
@@ -1329,6 +1381,15 @@ object life : gui.window {
 				if Events[I].Kind == "day" {
 					// (a special day: red words, no band, in nobody's way)
 					C.set_color This ? "@danger" : FAINT.copy
+				} else if Events[I].Kind == "free" {
+					// (in the background: a faint band, outlined, its words
+					// in its colour)
+					C.set_color Col + (This ? "30" : "18")
+					C.fill_round_rectangle Cx + 6.0, Ey, Cw - 12.0, Row - 2.0, 5.0
+					C.set_color Col + (This ? "" : "80")
+					C.set_line_width 1.0
+					C.round_rectangle Cx + 6.5, Ey + 0.5, Cw - 13.0, Row - 3.0, 5.0
+					C.set_color This ? TEXT : SUBTEXT
 				} else if On[j].From < 0 {
 					// (the whole day: a band of its colour)
 					C.set_color Col + (This ? "" : "80")
@@ -1401,9 +1462,18 @@ object life : gui.window {
 					continue
 				}
 				str Col = color_for I
-				C.set_color Col
-				C.fill_round_rectangle Cx + 2.0, Ay, Cw - 4.0, Band - 2.0, 5.0
-				C.set_color "#11111b"
+				if Events[I].Kind == "free" {
+					C.set_color Col + "30"
+					C.fill_round_rectangle Cx + 2.0, Ay, Cw - 4.0, Band - 2.0, 5.0
+					C.set_color Col
+					C.set_line_width 1.0
+					C.round_rectangle Cx + 2.5, Ay + 0.5, Cw - 5.0, Band - 3.0, 5.0
+					C.set_color TEXT
+				} else {
+					C.set_color Col
+					C.fill_round_rectangle Cx + 2.0, Ay, Cw - 4.0, Band - 2.0, 5.0
+					C.set_color "#11111b"
+				}
 				C.set_font sans(11)
 				str Fitted = look.fitted C, Events[I].Title, Cw - 14.0
 				C.write Cx + 8.0, Ay + 3.0, Fitted
@@ -1515,38 +1585,49 @@ object life : gui.window {
 			Y += 28.0 * big
 			C.set_font sans(13)
 			double WhenW = C.text_width("12:30pm – 12:30pm") + 16.0
+			// (narrow, as on a phone with its bigger text: what it is on a
+			// line, its time under it; side by side, what it is was cut to
+			// a letter or two)
+			bool Stacked = W - 48.0 - WhenW < 200.0 * big
+			double Line = Stacked ? 50.0 * big : 32.0 * big
 			for Hol in Hols {
 				C.set_color "@danger"
-				C.fill_round_rectangle X0 + 28.0, Y + 1.0, 4.0, 18.0 * big, 2.0
+				C.fill_round_rectangle X0 + 28.0, Y + 1.0, 4.0, (Stacked ? 38.0 : 18.0) * big, 2.0
 				C.set_font sans(13)
 				C.set_color SUBTEXT
-				C.write X0 + 44.0, Y + 1.0, Hol.Off ? "Holiday" : "All day"
+				C.write X0 + 44.0, Stacked ? Y + 21.0 * big : Y + 1.0, Hol.Off ? "Holiday" : "All day"
 				C.set_color "@danger"
-				C.write X0 + 44.0 + WhenW, Y + 1.0, look.fitted(C, Hol.Name, W - WhenW - 100.0)
-				Y += 32.0 * big
+				double Tx = Stacked ? X0 + 44.0 : X0 + 44.0 + WhenW
+				C.write Tx, Y + 1.0, look.fitted(C, Hol.Name, X0 + W - 24.0 - Tx)
+				Y += Line
 			}
 			for j in On.length {
 				int I = On[j].Event
 				double Rw = W - 48.0
-				double Rh = 30.0 * big
+				double Rh = Line - 2.0 * big
 				if under X0 + 16.0, Y - 4.0, Rw + 16.0, Rh {
 					C.set_color BORDER
 					C.fill_round_rectangle X0 + 16.0, Y - 4.0, Rw + 16.0, Rh, look.control_radius
 				}
 				str Col = color_for I
 				C.set_color Col
-				C.fill_round_rectangle X0 + 28.0, Y + 1.0, 4.0, 18.0 * big, 2.0
+				C.fill_round_rectangle X0 + 28.0, Y + 1.0, 4.0, (Stacked ? 38.0 : 18.0) * big, 2.0
 				C.set_font sans(13)
 				C.set_color SUBTEXT
 				str When = events.when_words Events[I], On[j].From, On[j].To, Clock24
-				C.write X0 + 44.0, Y + 1.0, look.fitted(C, When, WhenW - 8.0)
+				if Stacked {
+					C.write X0 + 44.0, Y + 21.0 * big, look.fitted(C, When, Rw - 20.0)
+				} else {
+					C.write X0 + 44.0, Y + 1.0, look.fitted(C, When, WhenW - 8.0)
+				}
 				C.set_color Events[I].Kind == "day" ? "@danger" : TEXT.copy
-				str Whose = People.length > 1 && Events[I].Person != Me ? " (" + name_of(Events[I].Person) + ")" : ""
+				str Whose = People.length > 1 && Events[I].Person != Me ? " (" + names_for(Events[I].Person) + ")" : ""
 				str T = Events[I].Title + Whose + (Events[I].Place.length > 0 ? " · " + Events[I].Place : "")
-				str Fitted = look.fitted C, T, Rw - WhenW - 20.0
-				C.write X0 + 44.0 + WhenW, Y + 1.0, Fitted
+				double Tx = Stacked ? X0 + 44.0 : X0 + 44.0 + WhenW
+				str Fitted = look.fitted C, T, X0 + 16.0 + Rw + 16.0 - 12.0 - Tx
+				C.write Tx, Y + 1.0, Fitted
 				zone_add X0 + 16.0, Y - 4.0, Rw + 16.0, Rh, "event", I, events.day_text(D)
-				Y += 32.0 * big
+				Y += Line
 			}
 			Y += 12.0
 			Shown++
@@ -1589,6 +1670,9 @@ object life : gui.window {
 			// (where the keys go: in sight, above a phone's keyboard)
 			FieldTop = Y
 			FieldBottom = Fy + Fh
+			// (and, on a phone, the only place a touch brings its keyboard
+			// back: a menu or a switch on the card doesn't)
+			C.set_typing_at X, Fy, W, Fh
 		}
 		C.set_font sans(15)
 		double Th = 15.0 * big * 1.3
@@ -1697,7 +1781,20 @@ object life : gui.window {
 		// card's shorter
 		double Top = Y + 30.0 + 26.0 * big
 		double Bh = 40.0 * big
-		double Bottom = Y + Ch - Bh - 24.0 - (EditProblem.length > 0 ? 24.0 * big : 0.0)
+		// (Remove, Cancel and Save side by side, if they fit; on a narrow
+		// phone with its bigger text, Remove on a row of its own above
+		// them: side by side, Remove and Cancel overlapped)
+		C.set_font bold(15)
+		double SaveW = C.text_width("Save") + 44.0
+		C.set_font sans(15)
+		double CancelW = C.text_width("Cancel") + 40.0
+		double RemoveW = C.text_width(SureDelete ? "Remove it?" : "Remove") + 40.0
+		bool RemoveAbove = !IsNew && RemoveW + 16.0 + CancelW + 10.0 + SaveW > Iw
+		list str Problems
+		if EditProblem.length > 0 {
+			Problems = EditProblem.split "\n"
+		}
+		double Bottom = Y + Ch - Bh - 24.0 - 20.0 * big * (double)Problems.length - (Problems.length > 0 ? 4.0 * big + 10.0 : 0.0) - (RemoveAbove ? Bh + 10.0 : 0.0)
 		CardRoom = Bottom - Top
 		if CardH != C.height {
 			CardH = C.height
@@ -1733,6 +1830,15 @@ object life : gui.window {
 		if !Special && (!all_day || EndDay > StartDay) {
 			when_button In, At, Iw, "End", EndDay, EndMin, "pick end"
 			At += 54.0 * big
+		} else if !Special {
+			// (a whole day: or several, its last chosen: a visit, a trip)
+			C.set_font sans(14)
+			str More = "Over several days…"
+			double Mw = C.text_width(More) + 16.0
+			C.set_color under(In - 8.0, At - 10.0, Mw, 32.0 * big) ? TEXT.copy : ACCENT.copy
+			C.write In, At - 4.0, More
+			zone_add In - 8.0, At - 10.0, Mw, 32.0 * big, "pick end", 0, ""
+			At += 30.0 * big
 		}
 		if !Special && !all_day && EndDay > StartDay {
 			C.set_font sans(12)
@@ -1745,7 +1851,7 @@ object life : gui.window {
 		// what it is, how it repeats, its reminder: each a menu (a row
 		// each, if they don't fit side by side)
 		double Rx = In
-		double Kw = choice Rx, At, "What it is", Special ? "Special day ▾" : "Event ▾", "kind"
+		double Kw = choice Rx, At, "What it is", Special ? "Special day ▾" : (Draft.Kind == "free" ? "In the background ▾" : "Event ▾"), "kind"
 		Rx += Kw + 12.0
 		C.set_font sans(15)
 		str RepWords = events.repeat_words(Draft.Repeats) + " ▾"
@@ -1786,20 +1892,54 @@ object life : gui.window {
 			field In, At, Iw, "Until (empty: for ever)", F_UNTIL, "for ever"
 			At += 74.0 * big
 		}
-		// whose (with a household): a person's, shared or only theirs
+		// whose (with a household): one person's, or several's (each
+		// tapped on or off), shared or only theirs
 		if People.length > 1 || shared {
-			double Ww = choice In, At, "Whose", name_of(Draft.Person) + " ▾", "whose"
-			if shared {
-				double Px = In + Ww + 24.0
-				C.set_font sans(13)
-				C.set_color SUBTEXT
-				C.write Px, At, "Only theirs"
-				bool Own = Draft.Private
-				double Oy = At + 28.0 * big
-				look.switch C, Px, Oy, Own
-				zone_add Px, At + 18.0, 200.0, 40.0 * big, "private", 0, ""
+			C.set_font sans(13)
+			C.set_color SUBTEXT
+			C.write In, At, People.length > 1 ? "Whose (one or more)" : "Whose"
+			double Wx = In
+			double Wy = At + 8.0 + 17.0 * big
+			double Wh = 38.0 * big
+			list str Mine = events.persons Draft
+			for i in People.length {
+				bool On = Mine.contains(People[i].Id) || Mine.length == 0 && People[i].Id == Me
+				str Name = People[i].Name + (People[i].Id == Me ? " (you)" : "")
+				C.set_font sans(15)
+				double Pw = C.text_width(Name) + 44.0
+				if Wx + Pw > In + Iw && Wx > In {
+					Wx = In
+					Wy += Wh + 8.0
+				}
+				C.set_color On ? FIELD.copy : (under(Wx, Wy, Pw, Wh) ? TRACK.copy : "@button")
+				C.fill_round_rectangle Wx, Wy, Pw, Wh, look.control_radius
+				if On {
+					C.set_color People[i].Color
+					C.set_line_width 2.0
+					C.round_rectangle Wx + 1.0, Wy + 1.0, Pw - 2.0, Wh - 2.0, look.control_radius
+				}
+				C.set_color People[i].Color
+				if On {
+					C.fill_circle Wx + 16.0, Wy + Wh / 2.0, 5.0
+				} else {
+					C.set_line_width 1.5
+					C.circle Wx + 16.0, Wy + Wh / 2.0, 4.5
+				}
+				C.set_color On ? TEXT.copy : SUBTEXT.copy
+				C.write Wx + 29.0, Wy + (Wh - 15.0 * big * 1.3) / 2.0, Name
+				zone_add Wx, Wy, Pw, Wh, "toggle person", (int)i, ""
+				Wx += Pw + 8.0
 			}
-			At += 74.0 * big
+			At = Wy + Wh + 14.0
+			if shared {
+				look.switch C, In, At + 2.0, Draft.Private
+				C.set_font sans(15)
+				C.set_color Draft.Private ? ACCENT : TEXT
+				C.write In + 50.0, At, "Only theirs (not the household's)"
+				zone_add In, At - 6.0, Iw, 34.0 * big, "private", 0, ""
+				At += 40.0 * big
+			}
+			At += 8.0
 		}
 		// its calendar
 		C.set_font sans(13)
@@ -1859,11 +1999,12 @@ object life : gui.window {
 		}
 		// what's wrong, and the buttons
 		double Fy = Y + Ch - Bh - 16.0
-		if EditProblem.length > 0 {
+		double Ry = RemoveAbove ? Fy - Bh - 10.0 : Fy   // (Remove's row)
+		for k in Problems.length {
 			C.set_font sans(13)
 			C.set_color "@danger"
-			str Fitted = look.fitted C, EditProblem, Iw
-			C.write In, Fy - 24.0 * big, Fitted
+			str Fitted = look.fitted C, Problems[k], Iw
+			C.write In, Ry - 24.0 * big - 20.0 * big * (double)(Problems.length - 1 - k), Fitted
 		}
 		double Bx = X + Cw - 24.0
 		C.set_font bold(15)
@@ -1884,13 +2025,14 @@ object life : gui.window {
 		zone_add Bx, Fy, Kw2, Bh, "cancel", 0, ""
 		if !IsNew {
 			str Del = SureDelete ? "Remove it?" : "Remove"
-			double Dw = C.text_width(Del) + 40.0
-			str Fill = SureDelete ? "@danger" : (under(In, Fy, Dw, Bh) ? TRACK.copy : "@button")
+			double Dw = RemoveAbove ? Iw : C.text_width(Del) + 40.0
+			str Fill = SureDelete ? "@danger" : (under(In, Ry, Dw, Bh) ? TRACK.copy : "@button")
 			C.set_color Fill
-			C.fill_round_rectangle In, Fy, Dw, Bh, look.control_radius
+			C.fill_round_rectangle In, Ry, Dw, Bh, look.control_radius
 			C.set_color SureDelete ? ON_ACCENT : "@danger"
-			C.write In + 20.0, Fy + (Bh - 15.0 * big * 1.3) / 2.0, Del
-			zone_add In, Fy, Dw, Bh, "delete", 0, ""
+			double Dx = RemoveAbove ? In + (Iw - C.text_width(Del)) / 2.0 : In + 20.0
+			C.write Dx, Ry + (Bh - 15.0 * big * 1.3) / 2.0, Del
+			zone_add In, Ry, Dw, Bh, "delete", 0, ""
 		}
 		if Picking.length > 0 {
 			draw_picker
@@ -2234,7 +2376,7 @@ object life : gui.window {
 			list int Kinds = remind_kinds
 			Draft.Remind = Kinds[N]
 		} else if For == "kind" {
-			Draft.Kind = N == 1 ? "day" : ""
+			Draft.Kind = N == 1 ? "day" : (N == 2 ? "free" : "")
 			if N == 1 {
 				// (a special day: the whole day, every year, no reminder of a time)
 				Draft.Starts = ""
@@ -2720,8 +2862,8 @@ object life : gui.window {
 			}
 			pop_up "remind", Words, On
 		} else if What == "kind" {
-			list str Words = {"Event", "Special day (a birthday, an anniversary: red, the whole day, every year)"}
-			pop_up "kind", Words, Draft.Kind == "day" ? 1 : 0
+			list str Words = {"Event", "Special day (a birthday, an anniversary: red, the whole day, every year)", "In the background (a visit, a trip: shown, but you're free; nothing clashes with it)"}
+			pop_up "kind", Words, Draft.Kind == "day" ? 1 : (Draft.Kind == "free" ? 2 : 0)
 		} else if What == "whose" {
 			list str Words
 			int On = 0
@@ -2732,6 +2874,27 @@ object life : gui.window {
 				}
 			}
 			pop_up "whose", Words, On
+		} else if What == "toggle person" {
+			// (on or off; one at least: the last can't be taken off)
+			list str Ps = events.persons Draft
+			if Ps.length == 0 {
+				Ps.add Me.copy
+			}
+			str Id = People[N].Id.copy
+			if Ps.contains Id {
+				if Ps.length > 1 {
+					list str Kept
+					for P in Ps {
+						if P != Id {
+							Kept.add P.copy
+						}
+					}
+					Ps = Kept
+				}
+			} else {
+				Ps.add Id
+			}
+			Draft.Person = Ps.join ","
 		} else if What == "private" {
 			Draft.Private = !Draft.Private
 		} else if What == "alarm" {
@@ -2879,7 +3042,7 @@ object life : gui.window {
 			open_picker "start"
 			return
 		}
-		if K == "ctrl+e" && Draft.Kind != "day" && (StartMin >= 0 || EndDay > StartDay) {
+		if K == "ctrl+e" && Draft.Kind != "day" {
 			open_picker "end"
 			return
 		}

@@ -107,6 +107,38 @@ int main {
 	check All[2].Gone, "removed there: removed here"
 	check !events.merge(All, Theirs), "merged again: nothing new"
 	check events.text_of(All).contains("Coffee with Sam"), "kept as JSON"
+	// clashes: the same people's, at the same time; a special day, and one
+	// in the background, in nobody's way; several people's, each one's
+	list event Week
+	event Gig = made "Gig", "2026-03-10", "19:00", ""
+	Gig.Person = "me"
+	Week.add Gig.copy
+	event Dinner = made "Dinner", "2026-03-10", "19:30", ""
+	Dinner.Person = "me,harmony"
+	check events.clashes(Week, Dinner, 3, false).length == 1, "a clash: the same time, one of the same people"
+	check events.clashes(Week, Dinner, 3, false)[0] == "Gig (Tue 10 Mar, 7pm)", "said as its title, day and time"
+	event Hers = made "Yoga", "2026-03-10", "19:00", ""
+	Hers.Person = "harmony"
+	check events.clashes(Week, Hers, 3, false).length == 0, "another's at the same time: no clash"
+	check events.persons(Dinner).length == 2 && events.for_person(Dinner, "harmony") && !events.for_person(Gig, "harmony"), "several people's: each one's"
+	event Lunch = made "Lunch", "2026-03-10", "12:00", ""
+	Lunch.Person = "me"
+	check events.clashes(Week, Lunch, 3, false).length == 0, "another time: no clash"
+	event Visit = made "Mum and Dad here", "2026-03-08", "", ""
+	Visit.Long = 5
+	Visit.Kind = "free"
+	Visit.Person = "me"
+	check events.clashes(Week, Visit, 3, false).length == 0, "in the background (several whole days): no clash"
+	Week.add Visit.copy
+	check events.clashes(Week, Dinner, 3, false).length == 1, "and nothing clashes with it"
+	Visit.Kind = ""
+	Week[1] = Visit
+	check events.clashes(Week, Dinner, 3, false).length == 2, "the same, as busy: a clash, all day"
+	event Piano = made "Piano", "2026-03-03", "19:15", "weekly"
+	Piano.Person = "me"
+	list event Gigs
+	Gigs.add Gig
+	check events.clashes(Gigs, Piano, 3, false).length == 1, "one that repeats: a clash a week on"
 	// reminders: one due (it starts in 5 minutes, said 10 before), once
 	date_time Now = dates.now
 	int NowMin = (int)(Now.hour * 60 + Now.minute)

@@ -106,7 +106,7 @@ void remind.set_alarms const list event &All, const str &Me {
 	date Today = Now.date
 	list str Want
 	for E in All {
-		if !E.Alarm || E.Gone || E.Person.length > 0 && Me.length > 0 && E.Person != Me {
+		if !E.Alarm || E.Gone || !events.for_person(E, Me) {
 			continue
 		}
 		for Ahead in 8 {
@@ -170,7 +170,7 @@ str remind.next_text const list event &All, const str &Me, bool Clock24 {
 		int BestMin = 0
 		for i in All.length {
 			event E = All[i].copy
-			if E.Gone || E.Kind == "day" || E.Starts.length == 0 || E.Person.length > 0 && Me.length > 0 && E.Person != Me {
+			if E.Gone || E.Kind == "day" || E.Starts.length == 0 || !events.for_person(E, Me) {
 				continue
 			}
 			if !events.begins_on(E, D) {
