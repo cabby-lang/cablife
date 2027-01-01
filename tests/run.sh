@@ -63,6 +63,13 @@ grep -q '^chose repeats 3$' "$WORK/out" || fail "the Repeats menu: Weekly chosen
 grep -q '"title":"Piano".*"repeats":"weekly"' "$EVENTS" || fail "Piano kept as weekly"
 ok "a menu that pops up for Repeats, its choice kept"
 
+# repeats until a day: Weekly, then Until a day (a month on), its last day
+# on the wheels (a week later), kept; Forever is none
+run "key n; wait 50; $(keys 'Scales') press 1 470 357; wait 50; press 1 500 515; wait 50; press 1 446 491; wait 50; press 1 575 545; wait 50; $(shot until-wheels) key down; key down; key down; key down; key down; key down; key down; key enter; wait 50; $(shot until-card) key enter; wait 100; key enter; wait 100"
+grep -q "^until $(date -d '+30 days' +%Y-%m-%d)$" "$WORK/out" || fail "Until a day: a month on, to begin with"
+grep -q '"title":"Scales".*"repeats":"weekly","until":"'"$(date -d '+37 days' +%Y-%m-%d)"'"' "$EVENTS" || fail "Scales kept weekly until a week after that ($(grep -o '"title":"Scales"[^}]*' "$EVENTS"))"
+ok "repeats until a day: Until chosen, its last day on the wheels, kept"
+
 # a color of its own (the card scrolled to Color: its second, green);
 # kept, and it's what it's drawn in
 run "key n; wait 50; $(keys 'Theory') pan 1 0 -400; wait 50; $(shot color-card) press 1 479 506; wait 50; key enter; wait 100; key enter; wait 100"

@@ -79,6 +79,8 @@ object life : gui.window {
 	date EndDay
 	int EndMin = -1
 	bool EndTouched          // its end chosen itself: no longer kept an hour after its start
+	bool UntilOn             // one that repeats: Until chosen (its last day), not Forever
+	date UntilDay            // ...and that last day
 	// its middle, scrolled when taller than shows (above a phone's keyboard)
 	double CardScroll
 	double CardRoom
@@ -344,7 +346,9 @@ object life : gui.window {
 		CardScroll = 0.0
 		CardToField = true
 		Picking = ""
-		Typed[F_UNTIL] = Draft.Until.length > 0 ? events.shown_day(Draft.Until) : ""
+		// (until: its last day; forever: a month on, if Until's chosen)
+		UntilOn = events.is_day Draft.Until
+		UntilDay = UntilOn ? events.day(Draft.Until) : StartDay + 30L
 		Typed[F_PLACE] = Draft.Place.copy
 		Typed[F_NOTES] = Draft.Notes.copy
 		C.redraw
@@ -366,12 +370,11 @@ object life : gui.window {
 		long Days = EndDay - StartDay + 1
 		Draft.Long = Draft.Kind == "day" || Days < 1 ? 1 : (int)Days
 		Draft.Until = ""
-		if Draft.Repeats.length > 0 && Typed[F_UNTIL].trim.length > 0 {
-			str U = events.read_day Typed[F_UNTIL]
-			if U.length == 0 {
-				return "The last day it repeats can't be read"
+		if Draft.Repeats.length > 0 && UntilOn {
+			if UntilDay < StartDay {
+				return "It stops repeating before it starts: choose its last day again"
 			}
-			Draft.Until = U.copy
+			Draft.Until = events.day_text UntilDay
 		}
 		Draft.Place = Typed[F_PLACE].trim
 		Draft.Notes = Typed[F_NOTES].trim
@@ -2027,9 +2030,37 @@ object life : gui.window {
 		}
 		AlarmSays = AlarmSays.replace "before it starts", "before"
 		At = para(In, At, Iw, AlarmSays, 18.0 * big) + 14.0
+		// (one that repeats: forever, or until a day, chosen on the wheels)
 		if Draft.Repeats.length > 0 {
-			field In, At, Iw, "Until (empty: for ever)", F_UNTIL, "for ever"
-			At += 74.0 * big
+			C.set_font sans(13)
+			C.set_color SUBTEXT
+			C.write In, At, "Repeats until"
+			double Ux = In
+			double Uy = At + 8.0 + 17.0 * big
+			double Uh = 38.0 * big
+			list str Ends = {"Forever", "Until a day"}
+			for i in Ends.length {
+				bool On = (i == 1) == UntilOn
+				C.set_font sans(15)
+				double Pw = C.text_width(Ends[i]) + 32.0
+				C.set_color On ? FIELD.copy : (under(Ux, Uy, Pw, Uh) ? TRACK.copy : "@button")
+				C.fill_round_rectangle Ux, Uy, Pw, Uh, look.control_radius
+				if On {
+					C.set_color ACCENT
+					C.set_line_width 2.0
+					C.round_rectangle Ux + 1.0, Uy + 1.0, Pw - 2.0, Uh - 2.0, look.control_radius
+				}
+				C.set_color On ? ACCENT : TEXT
+				C.write Ux + 16.0, Uy + (Uh - 15.0 * big * 1.3) / 2.0, Ends[i]
+				zone_add Ux, Uy, Pw, Uh, "until", (int)i, ""
+				Ux += Pw + 8.0
+			}
+			At = Uy + Uh + 14.0
+			if UntilOn {
+				when_button In, At, Iw, "Last", UntilDay, -1, "pick until"
+				At += 54.0 * big
+			}
+			At += 6.0
 		}
 		// whose (with a household): one person's, or several's (each
 		// tapped on or off), shared or private
@@ -2285,7 +2316,11 @@ object life : gui.window {
 		bool Start = Which == "start"
 		PickDay = Start ? StartDay : EndDay
 		PickMin = Start ? StartMin : EndMin
-		if !Start && PickMin < 0 && StartMin >= 0 {
+		// (its last day: a day alone, no time)
+		if Which == "until" {
+			PickDay = UntilDay
+			PickMin = -1
+		} else if !Start && PickMin < 0 && StartMin >= 0 {
 			PickMin = StartMin
 		}
 		PickCol = -1
@@ -2376,7 +2411,7 @@ object life : gui.window {
 		zone_add X, Y, Pw, Ph, "pick card", 0, ""
 		C.set_font bold(19)
 		C.set_color TEXT
-		C.write X + 24.0, Y + 18.0, Picking == "start" ? (all_day && EndDay <= StartDay ? "Day" : "Start") : "End"
+		C.write X + 24.0, Y + 18.0, Picking == "until" ? "Repeats until" : (Picking == "start" ? (all_day && EndDay <= StartDay ? "Day" : "Start") : "End")
 		C.set_font sans(14)
 		C.set_color ACCENT
 		str Says = PickDay.format(PickDay.year == dates.today.year ? "dddd d mmmm" : "dddd d mmmm yyyy") + (PickMin >= 0 ? ", " + events.shown_time(events.time_text(PickMin), Clock24) : "")
@@ -2452,6 +2487,15 @@ object life : gui.window {
 
 	// the start or end chosen
 	void pick_done {
+		if Picking == "until" {
+			UntilDay = PickDay
+			EditProblem = UntilDay < StartDay ? "It stops repeating before it starts: choose its last day again" : ""
+			Picking = ""
+			if Tells {
+				println "until", events.day_text(UntilDay)
+			}
+			return
+		}
 		if Picking == "start" {
 			StartDay = PickDay
 			StartMin = PickMin
@@ -3185,6 +3229,16 @@ object life : gui.window {
 			open_picker "start"
 		} else if What == "pick end" {
 			open_picker "end"
+		} else if What == "pick until" {
+			open_picker "until"
+		} else if What == "until" {
+			UntilOn = N == 1
+			if UntilOn && UntilDay < StartDay {
+				UntilDay = StartDay + 30L
+			}
+			if Tells {
+				println "until", UntilOn ? events.day_text(UntilDay) : "forever"
+			}
 		} else if What == "all day" {
 			// (the whole of one day; or from 9am, an hour, on its first)
 			if StartMin < 0 {
@@ -3341,7 +3395,7 @@ object life : gui.window {
 		}
 		if K == "tab" || K == "shift+tab" {
 			CardToField = true
-			list int Order = {F_TITLE, F_UNTIL, F_PLACE, F_NOTES}
+			list int Order = {F_TITLE, F_PLACE, F_NOTES}
 			int At = 0
 			for i in Order.length {
 				if Order[i] == Field {
