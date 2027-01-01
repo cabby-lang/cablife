@@ -128,6 +128,11 @@ object syncer : threads.worker {
 	bool Changed
 	str Problem
 	str Why               // why it can't sync (load's), "" if it can or nothing syncs
+	str MeId              // who you are here (your person's id)
+	str NewMe             // (who you are in your account, when it's another: yours from now on, MeId's gone)
+	bool HouseFromAccount // the household, as your account has it: joined here too
+	str Left              // the household left here (said in your account, so your other computers leave it too)
+	bool AccountOld       // the sync server keeps no account record (cablife-me): one from before it
 	bool KeyMissing       // (why: the token or key can't be read, so it's to be joined here)
 
 	// read before it's started, on the main thread: the token and key from
@@ -192,6 +197,9 @@ object syncer : threads.worker {
 		if Problem.length > 0 {
 			return
 		}
+		// (who you are, and your household, the same on each of your
+		// computers: kept in your account)
+		account
 		if Household.length > 0 {
 			// the household's: its people, and what isn't private; then
 			// one's own: what is (everything, with no household)
@@ -270,8 +278,125 @@ object syncer : threads.worker {
 			Problem = said_problem Said
 			return
 		}
+		Left = Household.copy
 		Household = ""
 		HouseKey = ""
+		Changed = true
+	}
+
+	// Your account's record of who you are and the household you're in
+	// (cablife-me, locked with your sync key): each of your computers the
+	// same person, in the same household. Without it each made a person of
+	// its own, and a computer's invitation taken added you twice. The
+	// record's person wins, and this computer's is merged into it (its
+	// events made the record's person's, and it's gone from the household)
+	// unless the record has no household and this computer has: then this
+	// computer's person and household are the record.
+	void account {
+		NewMe = ""
+		HouseFromAccount = false
+		AccountOld = false
+		for Try in 3 {
+			networks.request Get = ask "/v1/c/cablife-me"
+			int Status = Get.send
+			long Version = 0
+			str AccMe = ""
+			person AccPerson
+			str AccHouse = ""
+			str AccKey = ""
+			str AccLeft = ""
+			if Status == 200 {
+				json Kept = Get.answer_json
+				Version = Kept["version"].long_or 0
+				str Locked = Kept["data"].str_or ""
+				if Locked.length > 0 && secrets.can_unlock_with_key(Locked, Key) {
+					str Text = secrets.unlock_with_key Locked, Key
+					if json.can_read Text {
+						json A = json.read Text
+						AccPerson = events.person_from A["me"]
+						AccMe = AccPerson.Id.copy
+						AccHouse = A["household"].str_or ""
+						AccKey = A["key"].str_or ""
+						AccLeft = A["left"].str_or ""
+					}
+				}
+			} else if Status != 404 {
+				return   // (tried again at the next sync)
+			}
+			// (left on another of your computers: left here too)
+			if AccHouse.length == 0 && AccLeft.length > 0 && AccLeft == Household && Task != "join" && Task != "invite" {
+				Household = ""
+				HouseKey = ""
+				HouseFromAccount = true
+				Changed = true
+			}
+			bool Ours = AccMe.length == 0 || Task == "leave" || Task == "join" || Task == "invite" || (AccHouse.length == 0 && Household.length > 0)
+			if !Ours {
+				// the account's household, joined here (one joined here
+				// that isn't it: the account's wins)
+				if AccHouse.length > 0 && AccKey.length > 0 && AccHouse != Household {
+					Household = AccHouse.copy
+					HouseKey = AccKey.copy
+					HouseFromAccount = true
+					Changed = true
+				}
+				if AccMe != MeId {
+					adopt AccPerson
+				}
+				return
+			}
+			// this computer's, kept as the account's
+			person MeNow
+			for P in MergedPeople {
+				if P.Id == MeId {
+					MeNow = P.copy
+				}
+			}
+			if MeNow.Id.length == 0 {
+				return
+			}
+			json A = json.lookup
+			A["me"] = events.person_json MeNow
+			A["household"] = Household.copy
+			A["key"] = HouseKey.copy
+			A["left"] = Household.length == 0 ? Left.copy : ""
+			json Put = json.lookup
+			Put["version"] = Version
+			Put["data"] = secrets.lock_with_key A.text, Key
+			networks.request Send = ask "/v1/c/cablife-me"
+			Send.set_method "PUT"
+			Send.set_json Put
+			int Said = Send.send
+			if Said == 404 {
+				AccountOld = true
+				return
+			} else if Said != 409 {
+				return
+			}
+		}
+	}
+
+	// (you're the account's person from now on: this computer's merged into it)
+	void adopt const person &Theirs {
+		str Old = MeId.copy
+		NewMe = Theirs.Id.copy
+		long Now = events.now_seconds
+		list person Them = {Theirs.copy}
+		events.merge_people MergedPeople, Them
+		for i in MergedPeople.length {
+			if MergedPeople[i].Id == Old && !MergedPeople[i].Gone {
+				MergedPeople[i].Gone = true
+				// (newer than it was, even made this same second: the newer wins)
+				MergedPeople[i].Changed = Now > MergedPeople[i].Changed ? Now : MergedPeople[i].Changed + 1
+			}
+		}
+		for i in Merged.length {
+			long Was = Merged[i].Changed
+			if events.person_replaced Merged[i], Old, NewMe {
+				Merged[i].Changed = Now > Was ? Now : Was + 1
+			}
+		}
+		MeId = NewMe.copy
 		Changed = true
 	}
 
