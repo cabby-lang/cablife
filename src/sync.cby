@@ -386,12 +386,14 @@ object syncer : threads.worker {
 		for i in MergedPeople.length {
 			if MergedPeople[i].Id == Old && !MergedPeople[i].Gone {
 				MergedPeople[i].Gone = true
-				MergedPeople[i].Changed = Now
+				// (newer than it was, even made this same second: the newer wins)
+				MergedPeople[i].Changed = Now > MergedPeople[i].Changed ? Now : MergedPeople[i].Changed + 1
 			}
 		}
 		for i in Merged.length {
+			long Was = Merged[i].Changed
 			if events.person_replaced Merged[i], Old, NewMe {
-				Merged[i].Changed = Now
+				Merged[i].Changed = Now > Was ? Now : Was + 1
 			}
 		}
 		MeId = NewMe.copy
