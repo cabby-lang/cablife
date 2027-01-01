@@ -2011,25 +2011,6 @@ object life : gui.window {
 		}
 		choice Rx, At, "Reminder", RemWords, "remind"
 		At += 74.0 * big
-		// an alarm: more than a notification (rung, Stop or Snooze)
-		look.switch C, In, At + 2.0, Draft.Alarm
-		C.set_font sans(15)
-		C.set_color Draft.Alarm ? ACCENT : TEXT
-		C.write In + 50.0, At, "Alarm"
-		zone_add In, At - 6.0, Iw, 34.0 * big, "alarm", 0, ""
-		At += 28.0 * big
-		C.set_font sans(12)
-		C.set_color SUBTEXT
-		str AlarmSays = ""
-		if !desktop.alarms_ring {
-			AlarmSays = "Alarms ring with Cabpatch's bar (cabbar), which isn't running"
-		} else if all_day {
-			AlarmSays = Draft.Remind >= 1440 ? "Rung " + events.remind_words_all_day(Draft.Remind).lower + " (a whole day's: from 9am), Stop or Snooze" : "Rung at 9am on the day (a whole day's), Stop or Snooze"
-		} else {
-			AlarmSays = Draft.Remind > 0 ? "Rung " + events.remind_words(Draft.Remind).lower + " it starts, Stop or Snooze" : "Rung as it starts, Stop or Snooze"
-		}
-		AlarmSays = AlarmSays.replace "before it starts", "before"
-		At = para(In, At, Iw, AlarmSays, 18.0 * big) + 14.0
 		// (one that repeats: forever, or until a day, chosen on the wheels)
 		if Draft.Repeats.length > 0 {
 			C.set_font sans(13)
@@ -2062,6 +2043,25 @@ object life : gui.window {
 			}
 			At += 6.0
 		}
+		// an alarm: more than a notification (rung, Stop or Snooze)
+		look.switch C, In, At + 2.0, Draft.Alarm
+		C.set_font sans(15)
+		C.set_color Draft.Alarm ? ACCENT : TEXT
+		C.write In + 50.0, At, "Alarm"
+		zone_add In, At - 6.0, Iw, 34.0 * big, "alarm", 0, ""
+		At += 28.0 * big
+		C.set_font sans(12)
+		C.set_color SUBTEXT
+		str AlarmSays = ""
+		if !desktop.alarms_ring {
+			AlarmSays = "Alarms ring with Cabpatch's bar (cabbar), which isn't running"
+		} else if all_day {
+			AlarmSays = Draft.Remind >= 1440 ? "Rung " + events.remind_words_all_day(Draft.Remind).lower + " (a whole day's: from 9am), Stop or Snooze" : "Rung at 9am on the day (a whole day's), Stop or Snooze"
+		} else {
+			AlarmSays = Draft.Remind > 0 ? "Rung " + events.remind_words(Draft.Remind).lower + " it starts, Stop or Snooze" : "Rung as it starts, Stop or Snooze"
+		}
+		AlarmSays = AlarmSays.replace "before it starts", "before"
+		At = para(In, At, Iw, AlarmSays, 18.0 * big) + 14.0
 		// whose (with a household): one person's, or several's (each
 		// tapped on or off), shared or private
 		if People.length > 1 || shared {
