@@ -63,6 +63,13 @@ grep -q '^chose repeats 3$' "$WORK/out" || fail "the Repeats menu: Weekly chosen
 grep -q '"title":"Piano".*"repeats":"weekly"' "$EVENTS" || fail "Piano kept as weekly"
 ok "a menu that pops up for Repeats, its choice kept"
 
+# a color of its own (the card scrolled to Color: its second, green);
+# kept, and it's what it's drawn in
+run "key n; wait 50; $(keys 'Theory') pan 1 0 -400; wait 50; $(shot color-card) press 1 479 506; wait 50; key enter; wait 100; key enter; wait 100"
+grep -q '^color #a6e3a1$' "$WORK/out" || fail "a color of its own: green chosen ($(grep -E '^(zone|color)' "$WORK/out" | tail -3))"
+grep -q '"title":"Theory".*"color":"#a6e3a1"' "$EVENTS" || fail "its color kept ($(grep -o '"title":"Theory"[^}]*' "$EVENTS"))"
+ok "an event's own color, chosen on its card and kept"
+
 # a special day (What it is: Special day): the whole day, every year, red
 run "key n; wait 50; $(keys 'Ada birthday') press 1 337 357; wait 50; press 1 700 430; wait 50; $(shot special-card) key enter; wait 100; $(shot special)"
 grep -q '^chose kind 1$' "$WORK/out" || fail "What it is: a special day chosen"

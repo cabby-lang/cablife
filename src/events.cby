@@ -29,6 +29,7 @@ struct event {
 	str Person       // whose it is (a person's id), or several's ("a,b"): the first's color, in a household
 	bool Private     // kept to its person's own account, not the household's
 	bool Alarm       // an alarm, rung at its reminder's time (or as it starts), more than a notification
+	str Color        // its own color, one of events.event_colors ("": its calendar's, or in a household its person's)
 	long Changed     // when it was last changed: seconds since 1970
 	bool Gone        // removed (kept so syncing knows)
 }
@@ -93,6 +94,9 @@ json events.to_json const event &E {
 	J["person"] = E.Person.copy
 	J["private"] = E.Private
 	J["alarm"] = E.Alarm
+	if E.Color.length > 0 {
+		J["color"] = E.Color.copy
+	}
 	J["changed"] = E.Changed
 	J["gone"] = E.Gone
 	return J
@@ -101,6 +105,7 @@ json events.to_json const event &E {
 event events.from_json const json &J {
 	event E
 	E.Id = J["id"].str_or ""
+	E.Color = J["color"].str_or ""
 	E.Title = J["title"].str_or ""
 	E.Day = J["day"].str_or ""
 	E.Starts = J["starts"].str_or ""
@@ -699,5 +704,12 @@ bool events.person_replaced event &E, const str &Old, const str &New {
 // the colors a person can have (not red: it's the special days' and holidays')
 list str events.person_colors {
 	list str All = {"#89b4fa", "#a6e3a1", "#fab387", "#cba6f7", "#f9e2af", "#94e2d5", "#f5c2e7", "#74c7ec"}
+	return All
+}
+
+// the colors an event can be given, its own (as a person's: those that
+// go with the look, light or dark)
+list str events.event_colors {
+	list str All = {"#89b4fa", "#a6e3a1", "#fab387", "#cba6f7", "#f9e2af", "#94e2d5", "#f5c2e7", "#f38ba8"}
 	return All
 }
