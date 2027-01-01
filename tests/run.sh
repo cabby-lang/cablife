@@ -221,6 +221,22 @@ if [ -n "$SYNCER" ] && [ -x "$SYNCER" ] && [ $KEYRING = 1 ]; then
 	[ "$(grep -o '{[^}]*}' "$MAC/people.json" | grep -vc '"gone":true')" = 2 ] || fail "her second computer: two people, Thomas and her, no second her ($(cat "$MAC/people.json"))"
 	grep -q '"name":"Ada"' "$MAC/people.json" || fail "her second computer: her, by her name"
 	ok "her second computer, never invited: her, in the household, no second her"
+	# her account taken out of the household on the server (as when it's
+	# left on another computer of an older CabLife, or it's another
+	# household): not in it here any more, said, and joining again
+	# offered; her second computer leaves it too, as her account says
+	read -r Token Key <"$WORK/wife.account"
+	Hers=$(printf '%s' "$Token" | sha256sum | cut -d' ' -f1)
+	for M in "$S"/households/*/members; do
+		grep -v "^$Hers$" "$M" >"$M.new"; mv "$M.new" "$M"
+	done
+	life_in wife "wait 2100; pause 3000; wait 100; pause 2500; wait 100;"
+	grep -q '^household: not a member any more$' "$WORK/out" || fail "her account out of the household: said ($(grep -E '^(synced|household|sync)' "$WORK/out" | head -5))"
+	grep -q '^household ' "$WORK/wife/.config/cablife/settings" && fail "her account out of the household: not in it here any more"
+	grep -q '^synced ok$' "$WORK/out" || fail "her account out of the household: her own still synced ($(grep '^synced' "$WORK/out"))"
+	life_in wifemac "wait 2100; pause 3000; wait 100;"
+	grep -q '^household ' "$WORK/wifemac/.config/cablife/settings" && fail "her second computer: out of the household too, as her account says"
+	ok "her account out of the household: said, not in it here, her second computer too; her own still synced"
 else
 	echo "(a household skipped: it needs CABWEB_SYNC, cabweb-sync, and a gnome-keyring that starts here)"
 fi

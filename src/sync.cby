@@ -131,6 +131,7 @@ object syncer : threads.worker {
 	str MeId              // who you are here (your person's id)
 	str NewMe             // (who you are in your account, when it's another: yours from now on, MeId's gone)
 	bool HouseFromAccount // the household, as your account has it: joined here too
+	bool HouseGone        // the household's server says this account isn't a member: not in it here any more
 	str Left              // the household left here (said in your account, so your other computers leave it too)
 	bool AccountOld       // the sync server keeps no account record (cablife-me): one from before it
 	bool KeyMissing       // (why: the token or key can't be read, so it's to be joined here)
@@ -204,9 +205,22 @@ object syncer : threads.worker {
 			// the household's: its people, and what isn't private; then
 			// one's own: what is (everything, with no household)
 			str With = HouseKey.copy
+			HouseGone = false
 			keep "/v1/h/" + Household + "/cablife", With, true
 			if Problem.length > 0 {
 				return
+			}
+			if HouseGone {
+				Left = Household.copy
+				Household = ""
+				HouseKey = ""
+				Changed = true
+				// (your account told: its household gone too; who you are,
+				// as the first asking found, kept)
+				str Adopted = NewMe.copy
+				account
+				NewMe = Adopted.copy
+				HouseFromAccount = true
 			}
 		}
 		str Own = Key.copy
@@ -330,7 +344,7 @@ object syncer : threads.worker {
 				HouseFromAccount = true
 				Changed = true
 			}
-			bool Ours = AccMe.length == 0 || Task == "leave" || Task == "join" || Task == "invite" || (AccHouse.length == 0 && Household.length > 0)
+			bool Ours = AccMe.length == 0 || Task == "leave" || HouseGone || Task == "join" || Task == "invite" || (AccHouse.length == 0 && Household.length > 0)
 			if !Ours {
 				// the account's household, joined here (one joined here
 				// that isn't it: the account's wins)
@@ -456,6 +470,13 @@ object syncer : threads.worker {
 				json Newer = Send.answer_json
 				Version = Newer["version"].long_or 0
 				Theirs = Newer["data"].str_or ""
+			} else if Said == 404 && Shared {
+				// (the household's: this account isn't one of its members any
+				// more (left on another computer, or an old household): not
+				// in it here either, and so your account says, so joining
+				// again is offered; your own events still synced)
+				HouseGone = true
+				return
 			} else if Said == 404 {
 				Problem = "The sync server is from before CabLife: update Cabweb there"
 				return

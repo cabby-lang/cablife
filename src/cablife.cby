@@ -621,8 +621,11 @@ object life : gui.window {
 					settings.forget "cablife", "household"
 					secrets.remove_from_keyring "cablife", "household key"
 				}
+				if Sync.HouseGone {
+					SyncSays = "You're not in the household any more (left on another computer?): ask for an invitation, and join it again"
+				}
 				if Tells {
-					println "household: as the account has it"
+					println Sync.HouseGone ? "household: not a member any more" : "household: as the account has it"
 				}
 			}
 			list person Folk = Sync.MergedPeople.copy
