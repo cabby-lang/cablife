@@ -112,6 +112,7 @@ object life : gui.window {
 	syncer Sync
 	bool Syncing
 	str SyncSays
+	bool CantSync            // a server, but its token or key can't be read: joined here instead
 	long ChangedAt
 	long SharedAt                // (the next event last shared)
 	long Ticks
@@ -508,12 +509,16 @@ object life : gui.window {
 			return
 		}
 		if !Sync.load {
-			SyncSays = ""
+			// (why not, at the foot, and the household card's Join your sync
+			// offered: on a Mac, Cabweb's key is its own, in the Keychain)
+			SyncSays = Sync.Why.copy
+			CantSync = Sync.KeyMissing
 			if Tells {
-				println "sync: not set up here (Cabweb's server, token and key)"
+				println "sync: " + (Sync.Why.length > 0 ? Sync.Why : "not set up here (Cabweb's server, token and key)")
 			}
 			return
 		}
+		CantSync = false
 		Sync.Task = "sync"
 		Sync.Mine = Events.copy
 		Sync.People = People.copy
@@ -1305,6 +1310,8 @@ object life : gui.window {
 			str S = Syncing ? "Syncing…" : SyncSays.copy
 			str Fitted = look.fitted C, S, W - 32.0
 			C.write 16.0, Y0 + H - 28.0, Fitted
+			// (clicked: the people card, with the sync at its top)
+			zone_add 8.0, Y0 + H - 34.0, W - 16.0, 24.0, "people", 0, ""
 		}
 	}
 
@@ -2523,12 +2530,27 @@ object life : gui.window {
 			At += 30.0 * big
 		}
 		At += 12.0
-		// (not syncing here: on a phone, CabLife can't see Cabweb's sync, so
-		// it joins with its sync code, before there can be a household)
-		if sync.server.length == 0 {
+		// the sync: how it's going
+		C.set_font bold(13)
+		C.set_color TEXT
+		C.write In, At, "Sync"
+		At += 22.0 * big
+		C.set_font sans(12)
+		C.set_color CantSync || SyncSays.starts_with("Not syncing") ? "@danger" : SUBTEXT
+		str SyncLine = Syncing ? "Syncing…" : (SyncSays.length > 0 ? SyncSays.copy : (sync.server.length > 0 ? "Syncs with " + sync.server : "Not syncing"))
+		for Line in wrapped SyncLine, Iw {
+			C.write In, At, Line
+			At += 18.0 * big
+		}
+		At += 12.0
+		// (not syncing here: on a phone, CabLife can't see Cabweb's sync, nor
+		// on a Mac, whose Keychain keeps Cabweb's key to it; so it joins with
+		// its sync code, before there can be a household)
+		if sync.server.length == 0 || CantSync {
 			C.set_font sans(12)
 			C.set_color SUBTEXT
-			for Line in wrapped "This doesn't sync yet. In Cabweb's Sync page, copy the sync code (or show its QR code on another screen), then:", Iw {
+			str Lead = CantSync ? "CabLife can't read Cabweb's sync key on this computer (a Mac's Keychain keeps each program's secrets to itself). In Cabweb's Sync page, copy the sync code (or show its QR code on another screen), then:" : "This doesn't sync yet. In Cabweb's Sync page, copy the sync code (or show its QR code on another screen), then:"
+			for Line in wrapped Lead, Iw {
 				C.write In, At, Line
 				At += 18.0 * big
 			}
