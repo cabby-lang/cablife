@@ -179,12 +179,12 @@ if [ -n "$SYNCER" ] && [ -x "$SYNCER" ] && [ $KEYRING = 1 ]; then
 	done
 	life_in() { Who=$1; shift; CABBY_GUI_SCRIPT="wait 200; $1 close" in_home "$WORK/$Who" timeout 90 "$LIFE" >"$WORK/out" 2>&1 || fail "the window, $Who's: $1"; }
 	# Thomas: his name, then an invitation (Manage, Invite someone)
-	life_in thomas "wait 2100; pause 2000; wait 100; press 1 196 489; wait 50; key ctrl+a; $(keys 'Thomas') press 1 370 382; pause 2500; wait 100; $(shot invited) key escape; wait 50;"
+	life_in thomas "wait 2100; pause 2000; wait 100; press 1 196 489; wait 50; key ctrl+a; $(keys 'Thomas') press 1 370 445; pause 2500; wait 100; $(shot invited) key escape; wait 50;"
 	cp "$WORK/out" "$WORK/invite.out"
 	Code=$(sed -n 's/^household invite \([A-Z0-9-]*\)$/\1/p' "$WORK/out")
 	[ -n "$Code" ] || fail "an invitation made: its code"
 	# his wife: her name, the code typed, Join
-	life_in wife "wait 2100; pause 2000; wait 100; press 1 196 489; wait 50; key ctrl+a; $(keys 'Ada') press 1 488 456; wait 50; $(keys "$Code") press 1 729 452; pause 2500; wait 100; $(shot joined) key escape; pause 2500; wait 100;"
+	life_in wife "wait 2100; pause 2000; wait 100; press 1 196 489; wait 50; key ctrl+a; $(keys 'Ada') press 1 488 522; wait 50; $(keys "$Code") press 1 729 522; pause 2500; wait 100; $(shot joined) key escape; pause 2500; wait 100;"
 	grep -q '^household join ok$' "$WORK/out" || fail "joined with the code ($Code)"
 	ok "a household: an invitation made, and taken with its code"
 	# Thomas makes an event; it's in hers

@@ -25,20 +25,21 @@ use json
 use bytes
 use local events
 
-// Cabweb's sync: its server's address ("" if it doesn't sync here). On a
-// phone, where each app keeps its own settings and keys and CabLife can't
-// see Cabweb's, CabLife's own: joined with Cabweb's sync code (sync.join)
+// the sync's server's address ("" if nothing syncs here): CabLife's own,
+// if it's joined with Cabweb's sync code (sync.join: on a phone, where each
+// app keeps its own settings and keys, and on a Mac, whose Keychain keeps
+// Cabweb's key from CabLife), else Cabweb's
 str sync.server {
-	str S = settings.get "cabweb", "sync_server", ""
+	str S = settings.get "cablife", "sync_server", ""
 	if S.length > 0 {
 		return S
 	}
-	return settings.get "cablife", "sync_server", ""
+	return settings.get "cabweb", "sync_server", ""
 }
 
-// (whose the sync is: Cabweb's, or CabLife's own, joined)
+// (whose the sync is: CabLife's own, joined, or Cabweb's)
 str sync.owner {
-	return settings.get("cabweb", "sync_server", "").length > 0 ? "cabweb" : "cablife"
+	return settings.get("cablife", "sync_server", "").length > 0 ? "cablife" : "cabweb"
 }
 
 // joined with a sync code (Cabweb's Sync page: "cabweb-sync:..."), kept as
@@ -126,17 +127,30 @@ object syncer : threads.worker {
 	list person MergedPeople
 	bool Changed
 	str Problem
+	str Why               // why it can't sync (load's), "" if it can or nothing syncs
+	bool KeyMissing       // (why: the token or key can't be read, so it's to be joined here)
 
 	// read before it's started, on the main thread: the token and key from
 	// the keyring (false if Cabweb doesn't sync here)
+	// (and if not, why not, in Why: "" when nothing syncs here)
 	bool load {
+		Why = ""
+		KeyMissing = false
 		Server = sync.server
-		if Server.length == 0 || !secrets.can_use_keyring {
+		if Server.length == 0 {
+			return false
+		}
+		if !secrets.can_use_keyring {
+			Why = "Not syncing: the keyring can't be used (" + secrets.keyring_problem + ")"
 			return false
 		}
 		str Owner = sync.owner
 		Token = secrets.from_keyring Owner, "sync token"
 		Key = secrets.from_keyring Owner, "sync key"
+		if Token.length == 0 || Key.length == 0 {
+			KeyMissing = true
+			Why = Owner == "cabweb" ? "Not syncing: CabLife can't read Cabweb's sync key here. Join your sync in People, Manage" : "Not syncing: the sync key is gone from the keyring. Join your sync again in People, Manage"
+		}
 		Household = settings.get "cablife", "household", ""
 		HouseKey = Household.length > 0 ? secrets.from_keyring("cablife", "household key") : ""
 		if HouseKey.length == 0 {
