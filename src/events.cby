@@ -676,15 +676,15 @@ bool events.merge_people list person &Mine, const list person &Theirs {
 	return Changed
 }
 
+// the colors a person can have (not red: it's the special days' and holidays')
+list str events.person_colors {
+	list str All = {"#89b4fa", "#a6e3a1", "#fab387", "#cba6f7", "#f9e2af", "#94e2d5", "#f5c2e7", "#74c7ec"}
+	return All
+}
+
 // the colors an event can be given, its own (as a person's: those that
 // go with the look, light or dark)
 list str events.event_colors {
 	list str All = {"#89b4fa", "#a6e3a1", "#fab387", "#cba6f7", "#f9e2af", "#94e2d5", "#f5c2e7", "#f38ba8"}
-	return All
-}
-
-// the colors a person can have (not red: it's the special days' and holidays')
-list str events.person_colors {
-	list str All = {"#89b4fa", "#a6e3a1", "#fab387", "#cba6f7", "#f9e2af", "#94e2d5", "#f5c2e7", "#74c7ec"}
 	return All
 }
