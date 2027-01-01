@@ -32,15 +32,29 @@ grep -q '^added Holiday .*-12-28 *$' "$WORK/out" || fail "added quickly: Holiday
 grep -q '"title":"Lesson with Ada"' "$EVENTS" || fail "kept in events.json"
 ok "added quickly from the bar: a time, and a whole day; kept"
 
+# an event clicked: shown on a card of its own (Agenda, its first row),
+# not its card to change; Escape shuts it; clicked again, Edit (e) opens
+# its card, where it's saved (a home of its own, no holidays,
+# so it's the first row)
+(
+	export HOME=$WORK/view XDG_CONFIG_HOME=$WORK/view/.config XDG_DATA_HOME=$WORK/view/.local/share
+	mkdir -p "$XDG_CONFIG_HOME/cablife"
+	echo "holidays none" >"$XDG_CONFIG_HOME/cablife/settings"
+	run "key a; $(keys 'Lesson with Ada tomorrow 4pm') key enter; wait 100; press 1 1040 36; wait 50; press 1 480 104; wait 50; $(shot view) key escape; wait 50; press 1 480 104; wait 50; key e; wait 50; $(shot view-edit) key enter; wait 100"
+	grep -q "^viewing Lesson with Ada$" "$WORK/out" || fail "an event clicked: shown ($(grep -E '^(viewing|zone)' "$WORK/out" | head -3))"
+	grep -q "^saved Lesson with Ada " "$WORK/out" || fail "Edit on it: its card, and saved"
+) || exit 1
+ok "an event clicked: shown on a card of its own; Edit opens its card to change it"
+
 # the next event, shared with the other Cabby apps (Cabpatch Home's clock)
 NEXT=$(cat "$XDG_DATA_HOME/cabby/shared/cablife/next" 2>/dev/null)
 [ "$NEXT" = "Tomorrow 4pm · Lesson with Ada" ] || fail "the next event shared: '$NEXT'"
 ok "the next event, shared for Cabpatch Home"
 
 # a new event on its card (n): its title; its start on wheels (Ctrl+D):
-# three days on (Down, thrice), 7 (Right, Up twice from 9), pm (Right
-# twice, Down), Enter; its end an hour after; Enter saves
-PICK7PM="key right; key up; key up; key right; key right; key down;"
+# three days on (Down, thrice), 7 (Right past the month and year to the
+# hour, Up twice from 9), pm (Right twice, Down), Enter; its end an hour after; Enter saves
+PICK7PM="key right; key right; key right; key up; key up; key right; key right; key down;"
 run "key n; wait 50; $(keys 'Choir') key ctrl+d; wait 50; key down; key down; key down; $PICK7PM $(shot picker) key enter; wait 50; $(shot card) key enter; wait 100; $(shot saved)"
 grep -q "^saved Choir $(date -d '+3 days' +%Y-%m-%d) 19:00" "$WORK/out" || fail "the card: Choir, in three days at 7pm, saved"
 grep -q "^start $(date -d '+3 days' +%Y-%m-%d) 1140 end $(date -d '+3 days' +%Y-%m-%d) 1200" "$WORK/out" || fail "its end, an hour after its start"
@@ -62,6 +76,24 @@ run "key n; wait 50; $(keys 'Piano') press 1 470 357; wait 50; $(shot repeats-me
 grep -q '^chose repeats 3$' "$WORK/out" || fail "the Repeats menu: Weekly chosen"
 grep -q '"title":"Piano".*"repeats":"weekly"' "$EVENTS" || fail "Piano kept as weekly"
 ok "a menu that pops up for Repeats, its choice kept"
+
+# repeats until a day: Weekly, then Until a day (a month on), its last day
+# on the wheels (a week later), kept; Forever is none
+run "key n; wait 50; $(keys 'Scales') press 1 470 357; wait 50; press 1 500 515; wait 50; press 1 446 431; wait 50; press 1 575 486; wait 50; $(shot until-wheels) key down; key down; key down; key down; key down; key down; key down; key enter; wait 50; $(shot until-card) key enter; wait 100; key enter; wait 100"
+grep -q "^until $(date -d '+30 days' +%Y-%m-%d)$" "$WORK/out" || fail "Until a day: a month on, to begin with"
+grep -q '"title":"Scales".*"repeats":"weekly","until":"'"$(date -d '+37 days' +%Y-%m-%d)"'"' "$EVENTS" || fail "Scales kept weekly until a week after that ($(grep -o '"title":"Scales"[^}]*' "$EVENTS"))"
+ok "repeats until a day: Until chosen, its last day on the wheels, kept"
+
+# Special day, chosen on a timed event's card: its day alone (no time on
+# its wheels); the month and the year each a wheel of their own (a month
+# on, a year on: Right, Down; Right, Down)
+run "key n; wait 50; $(keys 'Birthday') press 1 340 357; wait 50; press 1 500 446; wait 50; press 1 575 179; wait 50; key right; key down; key right; key down; $(shot special-wheels) key enter; wait 50; key enter; wait 100"
+ON=$(python3 -c 'import datetime, calendar
+t = datetime.date.today(); m = t.month % 12 + 1; y = t.year + 1 + (1 if t.month == 12 else 0)
+print(datetime.date(y, m, min(t.day, calendar.monthrange(y, m)[1])))')
+grep -q "^start $ON -1 end $ON -1$" "$WORK/out" || fail "Special day: its day alone, a month and a year on ($(grep '^start' "$WORK/out"))"
+grep -q '"title":"Birthday","day":"'"$ON"'","starts":"","ends":""' "$EVENTS" || fail "Birthday kept with no time ($(grep -o '"title":"Birthday"[^}]*' "$EVENTS"))"
+ok "Special day: its day alone, no time; the month's and the year's own wheels"
 
 # a color of its own (the card scrolled to Color: its second, green);
 # kept, and it's what it's drawn in

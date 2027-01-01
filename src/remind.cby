@@ -92,6 +92,38 @@ list str remind.now const list event &All, const list str &Said {
 
 // cablife --remind: reminders, with no window (for the desktop's
 // autostart): the events read again each minute, as CabLife changes them
+// how soon an event is, for its alarm: "Tomorrow, 11am", "On Sunday
+// (all day)", "In an hour (9am)", "In 10 minutes (9am)", "Now (9am)".
+// D: the day it's on; Rings: the day the alarm rings; Until: minutes from
+// the ring to its start (so a day-before alarm isn't taken for the day's)
+str remind.how_soon const event &E, date D, date Rings, long Until, bool Clock24 {
+	str Time = E.Starts.length > 0 ? events.shown_time(E.Starts, Clock24) : ""
+	long Days = D - Rings
+	if Days >= 1 {
+		str Day = Days == 1 ? "Tomorrow" : (Days < 7 ? "On " + D.format("dddd") : "On " + D.format("dddd d mmmm"))
+		return Day + (Time.length > 0 ? ", " + Time : " (all day)")
+	}
+	if Time.length == 0 {
+		return "Today (all day)"
+	}
+	if Until <= 0 {
+		return "Now (" + Time + ")"
+	}
+	long Hours = Until / 60
+	long Mins = Until % 60
+	str In = ""
+	if Hours == 1 {
+		In = Mins > 0 ? "1 hour" : "an hour"
+	} else if Hours > 1 {
+		In = Hours.text + " hours"
+	}
+	if Mins > 0 {
+		str M = Mins == 1 ? "1 minute" : Mins.text + " minutes"
+		In = In.length > 0 ? In + " " + M : M
+	}
+	return "In " + In + " (" + Time + ")"
+}
+
 // ---- alarms: an event with one rings at its reminder's time (as it
 // starts, with no reminder; a whole day's from 9am), Android's alarm clock
 // on a phone, the desktop's ringer (cabbar) on a computer. Those of the
@@ -126,8 +158,11 @@ void remind.set_alarms const list event &All, const str &Me {
 			// (one about to ring left as it is: set again, rung and
 			// stopped within the minute, it would ring again)
 			if At > Secs + 59 {
-				str When = E.Starts.length > 0 ? events.shown_time(E.Starts, false) : "All day"
-				desktop.set_alarm Id, At, E.Title + " · " + When
+				// (what it says: when it is, from when it rings)
+				long RingMin = (long)NowMin + Min
+				date Rings = Today + (RingMin >= 0 ? RingMin / 1440 : (RingMin - 1439) / 1440)
+				bool Clock24 = settings.get("cablife", "clock", "") == "24"
+				desktop.set_alarm Id, At, E.Title + " · " + remind.how_soon(E, D, Rings, (long)Before, Clock24)
 			}
 		}
 	}

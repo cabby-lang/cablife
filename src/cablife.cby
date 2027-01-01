@@ -65,6 +65,7 @@ object life : gui.window {
 	double WeekScroll = 7.0 * 48.0
 	// an event's card: what's typed, the field the keys go to
 	bool Editing
+	int Viewing = -1         // an event clicked: shown on a card of its own (what, when, where...), Edit to change it
 	bool IsNew
 	event Draft
 	list str Typed
@@ -79,6 +80,8 @@ object life : gui.window {
 	date EndDay
 	int EndMin = -1
 	bool EndTouched          // its end chosen itself: no longer kept an hour after its start
+	bool UntilOn             // one that repeats: Until chosen (its last day), not Forever
+	date UntilDay            // ...and that last day
 	// its middle, scrolled when taller than shows (above a phone's keyboard)
 	double CardScroll
 	double CardRoom
@@ -344,7 +347,9 @@ object life : gui.window {
 		CardScroll = 0.0
 		CardToField = true
 		Picking = ""
-		Typed[F_UNTIL] = Draft.Until.length > 0 ? events.shown_day(Draft.Until) : ""
+		// (until: its last day; forever: a month on, if Until's chosen)
+		UntilOn = events.is_day Draft.Until
+		UntilDay = UntilOn ? events.day(Draft.Until) : StartDay + 30L
 		Typed[F_PLACE] = Draft.Place.copy
 		Typed[F_NOTES] = Draft.Notes.copy
 		C.redraw
@@ -366,12 +371,11 @@ object life : gui.window {
 		long Days = EndDay - StartDay + 1
 		Draft.Long = Draft.Kind == "day" || Days < 1 ? 1 : (int)Days
 		Draft.Until = ""
-		if Draft.Repeats.length > 0 && Typed[F_UNTIL].trim.length > 0 {
-			str U = events.read_day Typed[F_UNTIL]
-			if U.length == 0 {
-				return "The last day it repeats can't be read"
+		if Draft.Repeats.length > 0 && UntilOn {
+			if UntilDay < StartDay {
+				return "It stops repeating before it starts: choose its last day again"
 			}
-			Draft.Until = U.copy
+			Draft.Until = events.day_text UntilDay
 		}
 		Draft.Place = Typed[F_PLACE].trim
 		Draft.Notes = Typed[F_NOTES].trim
@@ -762,10 +766,16 @@ object life : gui.window {
 		str Base = Id.ends_with("+snooze") ? Id[0 to Id.length - 8] : Id.copy
 		long At = Base.find "@"
 		str EventId = At > 0 ? Base[0 to At - 1] : Base.copy
+		str Day = At > 0 ? Base[At + 1 to] : ""
 		AlarmTitle = "Alarm"
 		for E in Events {
 			if E.Id == EventId {
-				AlarmTitle = E.Title + (E.Starts.length > 0 ? " · " + events.shown_time(E.Starts, Clock24) : "")
+				// (when it is, from now: "Tomorrow, 11am", "In an hour (9am)")
+				date D = events.is_day(Day) ? events.day(Day) : dates.today
+				date_time Now = dates.now
+				int Starts = E.Starts.length > 0 ? events.minutes(E.Starts) : 9 * 60
+				long Until = (D - Now.date) * 1440L + (long)Starts - (long)(Now.hour * 60 + Now.minute)
+				AlarmTitle = E.Title + " · " + remind.how_soon(E, D, Now.date, Until, Clock24)
 			}
 		}
 		Editing = false
@@ -1100,6 +1110,8 @@ object life : gui.window {
 		}
 		if Editing {
 			draw_card
+		} else if Viewing >= 0 && Viewing < Events.length {
+			draw_view
 		}
 		if Sheet == "people" {
 			draw_people
@@ -1896,6 +1908,134 @@ object life : gui.window {
 		return all_day ? events.remind_words_all_day(Draft.Remind) : events.remind_words(Draft.Remind)
 	}
 
+	// ---- an event, shown: what, when, how it repeats, its reminder, its
+	// calendar, whose, where, its notes; Edit opens its card, Close (or
+	// outside, or Escape) shuts it
+
+	void click_view const str &What {
+		if What == "view edit" {
+			int I = Viewing
+			Viewing = -1
+			edit_event I
+		} else if What == "view close" || What == "outside" {
+			Viewing = -1
+		}
+	}
+
+	// (when it is, in words: "Saturday 2 January 2027 · 9am – 10am")
+	str view_when const event &E {
+		date D = events.day E.Day
+		str Day = D.format "dddd d mmmm yyyy"
+		if E.Long > 1 {
+			date Last = D + (long)(E.Long - 1)
+			str Span = D.format("ddd d mmm") + " – " + Last.format("ddd d mmm yyyy")
+			if E.Starts.length > 0 {
+				return Span + " · from " + events.shown_time(E.Starts, Clock24) + (E.Ends.length > 0 ? ", until " + events.shown_time(E.Ends, Clock24) : "")
+			}
+			return Span + " (whole days)"
+		}
+		if E.Starts.length == 0 {
+			return Day + (E.Kind == "day" ? "" : " (all day)")
+		}
+		return Day + " · " + events.shown_time(E.Starts, Clock24) + (E.Ends.length > 0 ? " – " + events.shown_time(E.Ends, Clock24) : "")
+	}
+
+	// (a line of it: its label, then what it says, wrapped)
+	double view_line double X, double Y, double W, const str &Label, const str &Says {
+		C.set_font sans(13)
+		C.set_color SUBTEXT
+		C.write X, Y, Label
+		C.set_font sans(15)
+		C.set_color TEXT
+		return para(X, Y + 20.0 * big, W, Says, 21.0 * big) + 12.0 * big
+	}
+
+	void draw_view {
+		event E = Events[Viewing].copy
+		double W = (double)C.width
+		double H = (double)C.height
+		C.set_color "#00000070"
+		C.fill_rectangle 0.0, 0.0, W, H
+		zone_add 0.0, 0.0, W, H, "outside", 0, ""
+		double Cw = W - 16.0 < 520.0 ? W - 16.0 : 520.0
+		double In = 24.0
+		double Iw = Cw - 48.0
+		// (drawn once to be measured, off the window, then where it goes)
+		double Tall = draw_view_at E, -10000.0, 0.0, Cw, In - 10000.0, Iw
+		double X = (W - Cw) / 2.0
+		double Y = (H - Tall) / 2.0
+		Y = Y < 12.0 ? 12.0 : Y
+		look.card_at C, X, Y, Cw, Tall
+		zone_add X, Y, Cw, Tall, "view card", 0, ""
+		draw_view_at E, X, Y, Cw, X + In, Iw
+	}
+
+	// its insides at X, Y; how tall it is
+	double draw_view_at const event &E, double X, double Y, double Cw, double In, double Iw {
+		double At = Y + 24.0
+		// (its color, a bar beside its title)
+		int I = Viewing
+		C.set_color color_for(I)
+		C.fill_round_rectangle In, At, 6.0, 26.0 * big, 3.0
+		C.set_font bold(20)
+		C.set_color TEXT
+		str Title = E.Title.length > 0 ? E.Title.copy : "(no title)"
+		At = para(In + 18.0, At, Iw - 18.0, Title, 26.0 * big) + 6.0
+		C.set_font sans(15)
+		C.set_color ACCENT
+		At = para(In + 18.0, At, Iw - 18.0, view_when(E), 21.0 * big) + 18.0 * big
+		if E.Kind == "day" {
+			At = view_line In, At, Iw, "What it is", "A special day"
+		} else if E.Kind == "free" {
+			At = view_line In, At, Iw, "What it is", "In the background (you're free)"
+		}
+		if E.Repeats.length > 0 {
+			str Rep = events.repeat_words E.Repeats
+			Rep = Rep + (events.is_day(E.Until) ? ", until " + events.day(E.Until).format("ddd d mmmm yyyy") : ", forever")
+			At = view_line In, At, Iw, "Repeats", Rep
+		}
+		if E.Remind >= 0 {
+			bool Whole = E.Kind == "day" || E.Starts.length == 0
+			str Rem = Whole ? events.remind_words_all_day(E.Remind) : events.remind_words(E.Remind)
+			At = view_line In, At, Iw, E.Alarm ? "Reminder (an alarm)" : "Reminder", Rem
+		} else if E.Alarm {
+			At = view_line In, At, Iw, "Alarm", "As it starts"
+		}
+		At = view_line In, At, Iw, "Calendar", E.Calendar
+		if People.length > 1 {
+			list str Names
+			for P in events.persons E {
+				int K = person_at P
+				if K >= 0 {
+					Names.add People[K].Name + (People[K].Id == Me ? " (you)" : "")
+				}
+			}
+			if Names.length > 0 {
+				At = view_line In, At, Iw, "Whose", Names.join(", ")
+			}
+		}
+		if E.Place.length > 0 {
+			At = view_line In, At, Iw, "Where", E.Place
+		}
+		if E.Notes.length > 0 {
+			At = view_line In, At, Iw, "Notes", E.Notes
+		}
+		// Close and Edit
+		At += 6.0
+		double Bh = 40.0 * big
+		C.set_font bold(15)
+		double EditW = C.text_width("Edit") + 48.0
+		C.set_font sans(15)
+		double CloseW = C.text_width("Close") + 40.0
+		double Bx = In + Iw - EditW
+		look.button C, Bx, At, EditW, "Edit", ACCENT, ON_ACCENT
+		zone_add Bx, At, EditW, Bh, "view edit", 0, ""
+		look.button C, Bx - 10.0 - CloseW, At, CloseW, "Close", "@button", TEXT
+		zone_add Bx - 10.0 - CloseW, At, CloseW, Bh, "view close", 0, ""
+		At += Bh + 20.0
+		return At - Y
+	}
+
 	void draw_card {
 		double W = (double)C.width
 		double H = (double)C.height
@@ -2008,6 +2148,38 @@ object life : gui.window {
 		}
 		choice Rx, At, "Reminder", RemWords, "remind"
 		At += 74.0 * big
+		// (one that repeats: forever, or until a day, chosen on the wheels)
+		if Draft.Repeats.length > 0 {
+			C.set_font sans(13)
+			C.set_color SUBTEXT
+			C.write In, At, "Repeats until"
+			double Ux = In
+			double Uy = At + 8.0 + 17.0 * big
+			double Uh = 38.0 * big
+			list str Ends = {"Forever", "Until a day"}
+			for i in Ends.length {
+				bool On = (i == 1) == UntilOn
+				C.set_font sans(15)
+				double Pw = C.text_width(Ends[i]) + 32.0
+				C.set_color On ? FIELD.copy : (under(Ux, Uy, Pw, Uh) ? TRACK.copy : "@button")
+				C.fill_round_rectangle Ux, Uy, Pw, Uh, look.control_radius
+				if On {
+					C.set_color ACCENT
+					C.set_line_width 2.0
+					C.round_rectangle Ux + 1.0, Uy + 1.0, Pw - 2.0, Uh - 2.0, look.control_radius
+				}
+				C.set_color On ? ACCENT : TEXT
+				C.write Ux + 16.0, Uy + (Uh - 15.0 * big * 1.3) / 2.0, Ends[i]
+				zone_add Ux, Uy, Pw, Uh, "until", (int)i, ""
+				Ux += Pw + 8.0
+			}
+			At = Uy + Uh + 14.0
+			if UntilOn {
+				when_button In, At, Iw, "Last", UntilDay, -1, "pick until"
+				At += 54.0 * big
+			}
+			At += 6.0
+		}
 		// an alarm: more than a notification (rung, Stop or Snooze)
 		look.switch C, In, At + 2.0, Draft.Alarm
 		C.set_font sans(15)
@@ -2027,10 +2199,6 @@ object life : gui.window {
 		}
 		AlarmSays = AlarmSays.replace "before it starts", "before"
 		At = para(In, At, Iw, AlarmSays, 18.0 * big) + 14.0
-		if Draft.Repeats.length > 0 {
-			field In, At, Iw, "Until (empty: for ever)", F_UNTIL, "for ever"
-			At += 74.0 * big
-		}
 		// whose (with a household): one person's, or several's (each
 		// tapped on or off), shared or private
 		if People.length > 1 || shared {
@@ -2285,7 +2453,11 @@ object life : gui.window {
 		bool Start = Which == "start"
 		PickDay = Start ? StartDay : EndDay
 		PickMin = Start ? StartMin : EndMin
-		if !Start && PickMin < 0 && StartMin >= 0 {
+		// (its last day: a day alone, no time)
+		if Which == "until" {
+			PickDay = UntilDay
+			PickMin = -1
+		} else if !Start && PickMin < 0 && StartMin >= 0 {
 			PickMin = StartMin
 		}
 		PickCol = -1
@@ -2294,8 +2466,11 @@ object life : gui.window {
 		Field = -1
 	}
 
+	// the wheels: the day, the month and the year (each its own, so a
+	// month or a year away is a turn or two); then the hour, the minutes,
+	// and am or pm, with a time
 	int pick_cols {
-		return PickMin < 0 ? 1 : (Clock24 ? 3 : 4)
+		return PickMin < 0 ? 3 : (Clock24 ? 5 : 6)
 	}
 
 	// a wheel turned by N steps
@@ -2304,8 +2479,13 @@ object life : gui.window {
 			return
 		}
 		if Col == 0 {
+			// (a day on or back: past the month's end, into the next)
 			PickDay = PickDay + (long)N
 		} else if Col == 1 {
+			PickDay = PickDay.add_months((long)N)
+		} else if Col == 2 {
+			PickDay = PickDay.add_years((long)N)
+		} else if Col == 3 {
 			int H = PickMin / 60
 			int M = PickMin % 60
 			if Clock24 {
@@ -2315,12 +2495,12 @@ object life : gui.window {
 				H = ((H % 12 + N) % 12 + 12) % 12 + Half
 			}
 			PickMin = H * 60 + M
-		} else if Col == 2 {
+		} else if Col == 4 {
 			int H = PickMin / 60
 			int M = PickMin % 60
 			M = (((M / 5 + N) % 12 + 12) % 12) * 5
 			PickMin = H * 60 + M
-		} else if Col == 3 {
+		} else if Col == 5 {
 			if N % 2 != 0 {
 				PickMin = (PickMin + 720) % 1440
 			}
@@ -2333,14 +2513,19 @@ object life : gui.window {
 	// what a wheel shows K rows from its middle
 	str pick_label int Col, int K {
 		if Col == 0 {
+			// (its weekday beside it, in the middle: "Sat 2")
 			date D = PickDay + (long)K
-			date Today = dates.today
-			str Day = D == Today ? "Today" : D.format("ddd d mmm")
-			return D.year == Today.year ? Day : Day + " " + D.year.text
+			return K == 0 ? D.format("ddd d") : D.day.text
+		}
+		if Col == 1 {
+			return PickDay.add_months((long)K).format "mmm"
+		}
+		if Col == 2 {
+			return (PickDay.year + (long)K).text
 		}
 		int H = PickMin / 60
 		int M = PickMin % 60
-		if Col == 1 {
+		if Col == 3 {
 			if Clock24 {
 				int Hh = ((H + K) % 24 + 24) % 24
 				return Hh < 10 ? "0" + Hh.text : Hh.text
@@ -2348,7 +2533,7 @@ object life : gui.window {
 			int Hh = ((H % 12 + K) % 12 + 12) % 12
 			return (Hh == 0 ? 12 : Hh).text
 		}
-		if Col == 2 {
+		if Col == 4 {
 			int Mm = (((M / 5 + K) % 12 + 12) % 12) * 5
 			return Mm < 10 ? "0" + Mm.text : Mm.text
 		}
@@ -2376,10 +2561,11 @@ object life : gui.window {
 		zone_add X, Y, Pw, Ph, "pick card", 0, ""
 		C.set_font bold(19)
 		C.set_color TEXT
-		C.write X + 24.0, Y + 18.0, Picking == "start" ? (all_day && EndDay <= StartDay ? "Day" : "Start") : "End"
+		C.write X + 24.0, Y + 18.0, Picking == "until" ? "Repeats until" : (Picking == "start" ? (all_day && EndDay <= StartDay ? "Day" : "Start") : "End")
 		C.set_font sans(14)
 		C.set_color ACCENT
-		str Says = PickDay.format(PickDay.year == dates.today.year ? "dddd d mmmm" : "dddd d mmmm yyyy") + (PickMin >= 0 ? ", " + events.shown_time(events.time_text(PickMin), Clock24) : "")
+		// (the year always said; a phone's shorter)
+		str Says = PickDay.format(narrow ? "ddd d mmm yyyy" : "dddd d mmmm yyyy") + (PickDay == dates.today ? " (today)" : "") + (PickMin >= 0 ? ", " + events.shown_time(events.time_text(PickMin), Clock24) : "")
 		C.write X + 24.0, Y + 22.0 + 24.0 * big, look.fitted(C, Says, Pw - 48.0)
 		// the wheels: the middle row's what's chosen
 		double Wy = Y + 70.0 * big
@@ -2391,11 +2577,13 @@ object life : gui.window {
 		C.fill_round_rectangle In, Mid, Iw, Row, look.control_radius
 		PickX.clear
 		PickW.clear
-		double DayW = Cols == 1 ? Iw : Iw * (Clock24 ? 0.5 : 0.44)
-		double Rest = (Iw - DayW) / (double)(Cols > 1 ? Cols - 1 : 1)
+		// (the date's wheels, the day's the widest: its weekday beside it;
+		// half the width with a time's beside them)
+		double DateW = Cols == 3 ? Iw : Iw * (narrow ? 0.62 : 0.56)
+		double TimeW = Cols == 3 ? 0.0 : (Iw - DateW) / (double)(Cols - 3)
 		double Cx = In
 		for c in Cols {
-			double Cw = c == 0 ? DayW : Rest
+			double Cw = c == 0 ? DateW * 0.4 : (c == 1 ? DateW * 0.3 : (c == 2 ? DateW * 0.3 : TimeW))
 			PickX.add Cx
 			PickW.add Cw
 			for k in 5 {
@@ -2452,6 +2640,15 @@ object life : gui.window {
 
 	// the start or end chosen
 	void pick_done {
+		if Picking == "until" {
+			UntilDay = PickDay
+			EditProblem = UntilDay < StartDay ? "It stops repeating before it starts: choose its last day again" : ""
+			Picking = ""
+			if Tells {
+				println "until", events.day_text(UntilDay)
+			}
+			return
+		}
 		if Picking == "start" {
 			StartDay = PickDay
 			StartMin = PickMin
@@ -2599,6 +2796,14 @@ object life : gui.window {
 				Draft.Ends = ""
 				Typed[F_STARTS] = ""
 				Typed[F_ENDS] = ""
+				// (its day alone on the wheels, no time, as All day does)
+				StartMin = -1
+				EndMin = -1
+				EndDay = StartDay
+				if Draft.Remind > 0 && Draft.Remind < 1440 {
+					Draft.Remind = 0
+				}
+				EditProblem = ""
 				if Draft.Repeats.length == 0 {
 					Draft.Repeats = "yearly"
 				}
@@ -3023,6 +3228,11 @@ object life : gui.window {
 			C.redraw
 			return
 		}
+		if Viewing >= 0 {
+			click_view What
+			C.redraw
+			return
+		}
 		if What != "add" && Adding {
 			Adding = false
 		}
@@ -3055,7 +3265,10 @@ object life : gui.window {
 				new_event Day, events.time_text(N * 60)
 			}
 		} else if What == "event" {
-			edit_event N
+			Viewing = N
+			if Tells {
+				println "viewing", Events[N].Title
+			}
 		} else if What == "calendar" {
 			Calendars[N].Shown = !Calendars[N].Shown
 			life_keep_calendars Calendars
@@ -3185,6 +3398,16 @@ object life : gui.window {
 			open_picker "start"
 		} else if What == "pick end" {
 			open_picker "end"
+		} else if What == "pick until" {
+			open_picker "until"
+		} else if What == "until" {
+			UntilOn = N == 1
+			if UntilOn && UntilDay < StartDay {
+				UntilDay = StartDay + 30L
+			}
+			if Tells {
+				println "until", UntilOn ? events.day_text(UntilDay) : "forever"
+			}
 		} else if What == "all day" {
 			// (the whole of one day; or from 9am, an hour, on its first)
 			if StartMin < 0 {
@@ -3274,6 +3497,15 @@ object life : gui.window {
 			C.redraw
 			return
 		}
+		if Viewing >= 0 {
+			if K == "escape" {
+				Viewing = -1
+			} else if K == "enter" || K == "e" || K == "ctrl+e" {
+				click_view "view edit"
+			}
+			C.redraw
+			return
+		}
 		if Adding {
 			if K == "enter" {
 				add_quickly
@@ -3341,7 +3573,7 @@ object life : gui.window {
 		}
 		if K == "tab" || K == "shift+tab" {
 			CardToField = true
-			list int Order = {F_TITLE, F_UNTIL, F_PLACE, F_NOTES}
+			list int Order = {F_TITLE, F_PLACE, F_NOTES}
 			int At = 0
 			for i in Order.length {
 				if Order[i] == Field {
