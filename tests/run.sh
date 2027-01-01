@@ -86,7 +86,9 @@ ok "people: your name, kept"
 # whole days, in the background (What it is: its third), for you both
 # (Whose: Harmony tapped on): saved at the first Save, clashing with
 # nothing (tomorrow's lesson is in its days)
-sed -i 's/]$/,{"id":"h-harmony","name":"Harmony","color":"#f5c2e7","changed":1}]/' "$XDG_DATA_HOME/cablife/people.json"
+# (sed to a new file, not sed -i: a Mac's sed takes -i differently)
+sed 's/]$/,{"id":"h-harmony","name":"Harmony","color":"#f5c2e7","changed":1}]/' "$XDG_DATA_HOME/cablife/people.json" >"$WORK/people.json"
+mv "$WORK/people.json" "$XDG_DATA_HOME/cablife/people.json"
 run "key n; wait 50; $(keys 'Mum and Dad here') press 1 783 172; wait 50; key ctrl+e; wait 50; key down; key down; key down; key down; key enter; wait 50; press 1 337 357; wait 50; $(shot background-menu) press 1 600 486; wait 50; press 1 505 565; wait 50; $(shot background-card) key enter; wait 100; $(shot background)"
 grep -q '^chose kind 2$' "$WORK/out" || fail "What it is: in the background chosen"
 grep -q '^clash' "$WORK/out" && fail "in the background: nothing clashes with it"
