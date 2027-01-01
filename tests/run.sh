@@ -38,9 +38,9 @@ NEXT=$(cat "$XDG_DATA_HOME/cabby/shared/cablife/next" 2>/dev/null)
 ok "the next event, shared for Cabpatch Home"
 
 # a new event on its card (n): its title; its start on wheels (Ctrl+D):
-# three days on (Down, thrice), 7 (Right, Up twice from 9), pm (Right
-# twice, Down), Enter; its end an hour after; Enter saves
-PICK7PM="key right; key up; key up; key right; key right; key down;"
+# three days on (Down, thrice), 7 (Right past the month and year to the
+# hour, Up twice from 9), pm (Right twice, Down), Enter; its end an hour after; Enter saves
+PICK7PM="key right; key right; key right; key up; key up; key right; key right; key down;"
 run "key n; wait 50; $(keys 'Choir') key ctrl+d; wait 50; key down; key down; key down; $PICK7PM $(shot picker) key enter; wait 50; $(shot card) key enter; wait 100; $(shot saved)"
 grep -q "^saved Choir $(date -d '+3 days' +%Y-%m-%d) 19:00" "$WORK/out" || fail "the card: Choir, in three days at 7pm, saved"
 grep -q "^start $(date -d '+3 days' +%Y-%m-%d) 1140 end $(date -d '+3 days' +%Y-%m-%d) 1200" "$WORK/out" || fail "its end, an hour after its start"
@@ -69,6 +69,17 @@ run "key n; wait 50; $(keys 'Scales') press 1 470 357; wait 50; press 1 500 515;
 grep -q "^until $(date -d '+30 days' +%Y-%m-%d)$" "$WORK/out" || fail "Until a day: a month on, to begin with"
 grep -q '"title":"Scales".*"repeats":"weekly","until":"'"$(date -d '+37 days' +%Y-%m-%d)"'"' "$EVENTS" || fail "Scales kept weekly until a week after that ($(grep -o '"title":"Scales"[^}]*' "$EVENTS"))"
 ok "repeats until a day: Until chosen, its last day on the wheels, kept"
+
+# Special day, chosen on a timed event's card: its day alone (no time on
+# its wheels); the month and the year each a wheel of their own (a month
+# on, a year on: Right, Down; Right, Down)
+run "key n; wait 50; $(keys 'Birthday') press 1 340 357; wait 50; press 1 500 446; wait 50; press 1 575 179; wait 50; key right; key down; key right; key down; $(shot special-wheels) key enter; wait 50; key enter; wait 100"
+ON=$(python3 -c 'import datetime, calendar
+t = datetime.date.today(); m = t.month % 12 + 1; y = t.year + 1 + (1 if t.month == 12 else 0)
+print(datetime.date(y, m, min(t.day, calendar.monthrange(y, m)[1])))')
+grep -q "^start $ON -1 end $ON -1$" "$WORK/out" || fail "Special day: its day alone, a month and a year on ($(grep '^start' "$WORK/out"))"
+grep -q '"title":"Birthday","day":"'"$ON"'","starts":"","ends":""' "$EVENTS" || fail "Birthday kept with no time ($(grep -o '"title":"Birthday"[^}]*' "$EVENTS"))"
+ok "Special day: its day alone, no time; the month's and the year's own wheels"
 
 # a color of its own (the card scrolled to Color: its second, green);
 # kept, and it's what it's drawn in

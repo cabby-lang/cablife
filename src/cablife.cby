@@ -2335,8 +2335,11 @@ object life : gui.window {
 		Field = -1
 	}
 
+	// the wheels: the day, the month and the year (each its own, so a
+	// month or a year away is a turn or two); then the hour, the minutes,
+	// and am or pm, with a time
 	int pick_cols {
-		return PickMin < 0 ? 1 : (Clock24 ? 3 : 4)
+		return PickMin < 0 ? 3 : (Clock24 ? 5 : 6)
 	}
 
 	// a wheel turned by N steps
@@ -2345,8 +2348,13 @@ object life : gui.window {
 			return
 		}
 		if Col == 0 {
+			// (a day on or back: past the month's end, into the next)
 			PickDay = PickDay + (long)N
 		} else if Col == 1 {
+			PickDay = PickDay.add_months((long)N)
+		} else if Col == 2 {
+			PickDay = PickDay.add_years((long)N)
+		} else if Col == 3 {
 			int H = PickMin / 60
 			int M = PickMin % 60
 			if Clock24 {
@@ -2356,12 +2364,12 @@ object life : gui.window {
 				H = ((H % 12 + N) % 12 + 12) % 12 + Half
 			}
 			PickMin = H * 60 + M
-		} else if Col == 2 {
+		} else if Col == 4 {
 			int H = PickMin / 60
 			int M = PickMin % 60
 			M = (((M / 5 + N) % 12 + 12) % 12) * 5
 			PickMin = H * 60 + M
-		} else if Col == 3 {
+		} else if Col == 5 {
 			if N % 2 != 0 {
 				PickMin = (PickMin + 720) % 1440
 			}
@@ -2374,14 +2382,19 @@ object life : gui.window {
 	// what a wheel shows K rows from its middle
 	str pick_label int Col, int K {
 		if Col == 0 {
+			// (its weekday beside it, in the middle: "Sat 2")
 			date D = PickDay + (long)K
-			date Today = dates.today
-			str Day = D == Today ? "Today" : D.format("ddd d mmm")
-			return D.year == Today.year ? Day : Day + " " + D.year.text
+			return K == 0 ? D.format("ddd d") : D.day.text
+		}
+		if Col == 1 {
+			return PickDay.add_months((long)K).format "mmm"
+		}
+		if Col == 2 {
+			return (PickDay.year + (long)K).text
 		}
 		int H = PickMin / 60
 		int M = PickMin % 60
-		if Col == 1 {
+		if Col == 3 {
 			if Clock24 {
 				int Hh = ((H + K) % 24 + 24) % 24
 				return Hh < 10 ? "0" + Hh.text : Hh.text
@@ -2389,7 +2402,7 @@ object life : gui.window {
 			int Hh = ((H % 12 + K) % 12 + 12) % 12
 			return (Hh == 0 ? 12 : Hh).text
 		}
-		if Col == 2 {
+		if Col == 4 {
 			int Mm = (((M / 5 + K) % 12 + 12) % 12) * 5
 			return Mm < 10 ? "0" + Mm.text : Mm.text
 		}
@@ -2420,7 +2433,8 @@ object life : gui.window {
 		C.write X + 24.0, Y + 18.0, Picking == "until" ? "Repeats until" : (Picking == "start" ? (all_day && EndDay <= StartDay ? "Day" : "Start") : "End")
 		C.set_font sans(14)
 		C.set_color ACCENT
-		str Says = PickDay.format(PickDay.year == dates.today.year ? "dddd d mmmm" : "dddd d mmmm yyyy") + (PickMin >= 0 ? ", " + events.shown_time(events.time_text(PickMin), Clock24) : "")
+		// (the year always said; a phone's shorter)
+		str Says = PickDay.format(narrow ? "ddd d mmm yyyy" : "dddd d mmmm yyyy") + (PickDay == dates.today ? " (today)" : "") + (PickMin >= 0 ? ", " + events.shown_time(events.time_text(PickMin), Clock24) : "")
 		C.write X + 24.0, Y + 22.0 + 24.0 * big, look.fitted(C, Says, Pw - 48.0)
 		// the wheels: the middle row's what's chosen
 		double Wy = Y + 70.0 * big
@@ -2432,11 +2446,13 @@ object life : gui.window {
 		C.fill_round_rectangle In, Mid, Iw, Row, look.control_radius
 		PickX.clear
 		PickW.clear
-		double DayW = Cols == 1 ? Iw : Iw * (Clock24 ? 0.5 : 0.44)
-		double Rest = (Iw - DayW) / (double)(Cols > 1 ? Cols - 1 : 1)
+		// (the date's wheels, the day's the widest: its weekday beside it;
+		// half the width with a time's beside them)
+		double DateW = Cols == 3 ? Iw : Iw * (narrow ? 0.62 : 0.56)
+		double TimeW = Cols == 3 ? 0.0 : (Iw - DateW) / (double)(Cols - 3)
 		double Cx = In
 		for c in Cols {
-			double Cw = c == 0 ? DayW : Rest
+			double Cw = c == 0 ? DateW * 0.4 : (c == 1 ? DateW * 0.3 : (c == 2 ? DateW * 0.3 : TimeW))
 			PickX.add Cx
 			PickW.add Cw
 			for k in 5 {
@@ -2649,6 +2665,14 @@ object life : gui.window {
 				Draft.Ends = ""
 				Typed[F_STARTS] = ""
 				Typed[F_ENDS] = ""
+				// (its day alone on the wheels, no time, as All day does)
+				StartMin = -1
+				EndMin = -1
+				EndDay = StartDay
+				if Draft.Remind > 0 && Draft.Remind < 1440 {
+					Draft.Remind = 0
+				}
+				EditProblem = ""
 				if Draft.Repeats.length == 0 {
 					Draft.Repeats = "yearly"
 				}
