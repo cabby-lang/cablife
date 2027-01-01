@@ -40,6 +40,7 @@ struct person {
 	str Name
 	str Color
 	long Changed
+	bool Gone        // one person made twice (on two of someone's computers): this one merged into the other, and gone everywhere
 }
 
 // one time an event happens: the event (its place in the list), and the day
@@ -607,11 +608,14 @@ json events.person_json const person &P {
 	J["name"] = P.Name.copy
 	J["color"] = P.Color.copy
 	J["changed"] = P.Changed
+	if P.Gone {
+		J["gone"] = true
+	}
 	return J
 }
 
 person events.person_from const json &J {
-	person P = {.Id = J["id"].str_or(""), .Name = J["name"].str_or(""), .Color = J["color"].str_or("#89b4fa"), .Changed = J["changed"].long_or(0)}
+	person P = {.Id = J["id"].str_or(""), .Name = J["name"].str_or(""), .Color = J["color"].str_or("#89b4fa"), .Changed = J["changed"].long_or(0), .Gone = J["gone"].bool_or(false)}
 	return P
 }
 
@@ -669,6 +673,27 @@ bool events.merge_people list person &Mine, const list person &Theirs {
 		}
 	}
 	return Changed
+}
+
+// a person's id, in whose an event is ("a,b"), made another's (Old's
+// events, New's): true if it was there
+bool events.person_replaced event &E, const str &Old, const str &New {
+	list str Ids
+	bool Had = false
+	for P in E.Person.split "," {
+		str Id = P.trim
+		if Id == Old {
+			Had = true
+			Id = New.copy
+		}
+		if Id.length > 0 && !Ids.contains(Id) {
+			Ids.add Id
+		}
+	}
+	if Had {
+		E.Person = Ids.join ","
+	}
+	return Had
 }
 
 // the colors a person can have (not red: it's the special days' and holidays')

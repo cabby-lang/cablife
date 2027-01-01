@@ -175,7 +175,9 @@ if [ -n "$SYNCER" ] && [ -x "$SYNCER" ] && [ $KEYRING = 1 ]; then
 	for Who in thomas wife; do
 		mkdir -p "$WORK/$Who"
 		Token=$("$SYNCER" new-account --folder "$S" | sed -n 3p | tr -d ' ')
-		in_home "$WORK/$Who" cabby "$HERE/seed_sync.cby" "http://localhost:$PORT" "$Token" "$(cabby "$WORK/key.cby")" || fail "seeding $Who's sync"
+		Key=$(cabby "$WORK/key.cby")
+		echo "$Token $Key" >"$WORK/$Who.account"
+		in_home "$WORK/$Who" cabby "$HERE/seed_sync.cby" "http://localhost:$PORT" "$Token" "$Key" || fail "seeding $Who's sync"
 	done
 	life_in() { Who=$1; shift; CABBY_GUI_SCRIPT="wait 200; $1 close" in_home "$WORK/$Who" timeout 90 "$LIFE" >"$WORK/out" 2>&1 || fail "the window, $Who's: $1"; }
 	# Thomas: his name, then an invitation (Manage, Invite someone)
@@ -197,6 +199,21 @@ if [ -n "$SYNCER" ] && [ -x "$SYNCER" ] && [ $KEYRING = 1 ]; then
 	[ "$(grep -o '"color":"[^"]*"' "$WORK/wife/.local/share/cablife/people.json" | sort -u | wc -l)" = 2 ] || fail "a color each ($(cat "$WORK/wife/.local/share/cablife/people.json"))"
 	! grep -rq "Family dinner" "$S" || fail "the server can read the household's events"
 	ok "an event made in one home is in the other's; each one's people; the server can't read them"
+	# her second computer (her Mac): her account, never invited. It's her,
+	# in the household, as her account says: no second of her
+	mkdir -p "$WORK/wifemac"
+	read -r Token Key <"$WORK/wife.account"
+	in_home "$WORK/wifemac" cabby "$HERE/seed_sync.cby" "http://localhost:$PORT" "$Token" "$Key" || fail "seeding her second computer's sync"
+	life_in wifemac "wait 2100; pause 3000; wait 100; pause 2500; wait 100;"
+	cp "$WORK/out" "$WORK/wifemac.out"
+	MAC="$WORK/wifemac/.local/share/cablife"
+	grep -q '^me: as the account has it$' "$WORK/wifemac.out" || fail "her second computer: her, as her account has her ($(cat "$WORK/wifemac.out" | grep -v '^shown' | head -8))"
+	grep -q '^household: as the account has it$' "$WORK/wifemac.out" || fail "her second computer: in the household, as her account is"
+	[ "$(sed -n 's/^me //p' "$WORK/wifemac/.config/cablife/settings")" = "$(sed -n 's/^me //p' "$WORK/wife/.config/cablife/settings")" ] || fail "her second computer: the same person as her first"
+	grep -q '"title":"Family dinner"' "$MAC/events.json" || fail "her second computer: the household's events"
+	[ "$(grep -o '{[^}]*}' "$MAC/people.json" | grep -vc '"gone":true')" = 2 ] || fail "her second computer: two people, Thomas and her, no second her ($(cat "$MAC/people.json"))"
+	grep -q '"name":"Ada"' "$MAC/people.json" || fail "her second computer: her, by her name"
+	ok "her second computer, never invited: her, in the household, no second her"
 else
 	echo "(a household skipped: it needs CABWEB_SYNC, cabweb-sync, and a gnome-keyring that starts here)"
 fi

@@ -112,6 +112,7 @@ object life : gui.window {
 	syncer Sync
 	bool Syncing
 	str SyncSays
+	bool ServerOld           // the sync server keeps no record of who you are (cablife-me): it's to be updated
 	bool CantSync            // a server, but its token or key can't be read: joined here instead
 	long ChangedAt
 	long SharedAt                // (the next event last shared)
@@ -127,6 +128,7 @@ object life : gui.window {
 	// people: you, and your household's (each their color)
 	list person People
 	str Me                   // your person's id
+	list person GonePeople   // people merged into another (one person made on two computers): kept, so they're gone everywhere
 	list str Hidden          // the people whose events aren't shown (here)
 	str Sheet                // a card over the rest that isn't an event's: "people"
 	str InviteCode           // an invitation made, to be given (for two days)
@@ -521,7 +523,8 @@ object life : gui.window {
 		CantSync = false
 		Sync.Task = "sync"
 		Sync.Mine = Events.copy
-		Sync.People = People.copy
+		Sync.People = folk
+		Sync.MeId = Me.copy
 		Syncing = true
 		ChangedAt = 0
 		Sync.start
@@ -544,7 +547,8 @@ object life : gui.window {
 		Sync.Task = Task.copy
 		Sync.Code = Code.copy
 		Sync.Mine = Events.copy
-		Sync.People = People.copy
+		Sync.People = folk
+		Sync.MeId = Me.copy
 		Syncing = true
 		ChangedAt = 0
 		Sync.start
@@ -594,9 +598,38 @@ object life : gui.window {
 				events.save Events
 				alarms_again
 			}
+			// (you, as your account has you: this computer's person merged
+			// into it, and its events made yours)
+			if Sync.NewMe.length > 0 && Sync.NewMe != Me {
+				str Was = Me.copy
+				Me = Sync.NewMe.copy
+				life_keep_setting "me", Me
+				for i in Events.length {
+					events.person_replaced Events[i], Was, Me
+				}
+				if Tells {
+					println "me: as the account has it"
+				}
+			}
+			ServerOld = Sync.AccountOld
+			// (the household, as your account has it: joined here, or left)
+			if Sync.HouseFromAccount {
+				if Sync.Household.length > 0 && Sync.HouseKey.length > 0 {
+					settings.set "cablife", "household", Sync.Household
+					secrets.keep_in_keyring "cablife", "household key", Sync.HouseKey
+				} else {
+					settings.forget "cablife", "household"
+					secrets.remove_from_keyring "cablife", "household key"
+				}
+				if Tells {
+					println "household: as the account has it"
+				}
+			}
 			list person Folk = Sync.MergedPeople.copy
-			if events.merge_people People, Folk {
-				events.save_people People
+			list person All = folk
+			if events.merge_people All, Folk {
+				split_folk All
+				save_folk
 			}
 			own_color
 			if Tells {
@@ -632,7 +665,7 @@ object life : gui.window {
 			if !Taken.contains(C2) {
 				People[Mine].Color = C2.copy
 				People[Mine].Changed = events.now_seconds
-				events.save_people People
+				save_folk
 				ChangedAt = gui.now_ms
 				return
 			}
@@ -799,7 +832,7 @@ object life : gui.window {
 	// you, as a person (made the first time: your name, the first color);
 	// your events from before there were people, yours
 	void meet_myself {
-		People = events.load_people
+		split_folk events.load_people
 		Me = life_setting "me"
 		bool Found = false
 		for P in People {
@@ -817,7 +850,7 @@ object life : gui.window {
 			str First = Name.length > 0 ? Name.split(" ")[0] : "Me"
 			person P = {.Id = Me.copy, .Name = First, .Color = Colors[People.length % 8].copy, .Changed = events.now_seconds}
 			People.add P
-			events.save_people People
+			save_folk
 			life_keep_setting "me", Me
 		}
 		for i in Events.length {
@@ -825,6 +858,33 @@ object life : gui.window {
 				Events[i].Person = Me.copy
 			}
 		}
+	}
+
+	// everyone, those gone too (the people kept, and synced)
+	list person folk const {
+		list person All = People.copy
+		for P in GonePeople {
+			All.add P.copy
+		}
+		return All
+	}
+
+	// everyone, split: those shown (People), and those gone (merged into
+	// another: kept, so they're gone everywhere)
+	void split_folk const list person &All {
+		People.clear
+		GonePeople.clear
+		for P in All {
+			if P.Gone {
+				GonePeople.add P.copy
+			} else {
+				People.add P.copy
+			}
+		}
+	}
+
+	void save_folk {
+		events.save_people folk
 	}
 
 	int person_at const str &Id const {
@@ -2542,6 +2602,14 @@ object life : gui.window {
 			C.write In, At, Line
 			At += 18.0 * big
 		}
+		if ServerOld {
+			C.set_font sans(12)
+			C.set_color "@danger"
+			for Line in wrapped "Your sync server is from before CabLife kept who you are for all your computers: update cabweb-sync there, or each computer of yours joins the household as another you.", Iw {
+				C.write In, At, Line
+				At += 18.0 * big
+			}
+		}
 		At += 12.0
 		// (not syncing here: on a phone, CabLife can't see Cabweb's sync, nor
 		// on a Mac, whose Keychain keeps Cabweb's key to it; so it joins with
@@ -2658,7 +2726,7 @@ object life : gui.window {
 			if P >= 0 {
 				People[P].Color = Colors[N].copy
 				People[P].Changed = events.now_seconds
-				events.save_people People
+				save_folk
 				ChangedAt = gui.now_ms
 			}
 		} else if What == "person" {
@@ -2698,7 +2766,7 @@ object life : gui.window {
 		if P >= 0 && Name.length > 0 && Name != People[P].Name {
 			People[P].Name = Name.copy
 			People[P].Changed = events.now_seconds
-			events.save_people People
+			save_folk
 			ChangedAt = gui.now_ms
 		}
 	}
