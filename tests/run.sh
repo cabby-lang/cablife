@@ -32,6 +32,20 @@ grep -q '^added Holiday .*-12-28 *$' "$WORK/out" || fail "added quickly: Holiday
 grep -q '"title":"Lesson with Ada"' "$EVENTS" || fail "kept in events.json"
 ok "added quickly from the bar: a time, and a whole day; kept"
 
+# an event clicked: shown on a card of its own (Agenda, its first row),
+# not its card to change; Escape shuts it; clicked again, Edit (e) opens
+# its card, where it's saved (a home of its own, no holidays,
+# so it's the first row)
+(
+	export HOME=$WORK/view XDG_CONFIG_HOME=$WORK/view/.config XDG_DATA_HOME=$WORK/view/.local/share
+	mkdir -p "$XDG_CONFIG_HOME/cablife"
+	echo "holidays none" >"$XDG_CONFIG_HOME/cablife/settings"
+	run "key a; $(keys 'Lesson with Ada tomorrow 4pm') key enter; wait 100; press 1 1040 36; wait 50; press 1 480 104; wait 50; $(shot view) key escape; wait 50; press 1 480 104; wait 50; key e; wait 50; $(shot view-edit) key enter; wait 100"
+	grep -q "^viewing Lesson with Ada$" "$WORK/out" || fail "an event clicked: shown ($(grep -E '^(viewing|zone)' "$WORK/out" | head -3))"
+	grep -q "^saved Lesson with Ada " "$WORK/out" || fail "Edit on it: its card, and saved"
+) || exit 1
+ok "an event clicked: shown on a card of its own; Edit opens its card to change it"
+
 # the next event, shared with the other Cabby apps (Cabpatch Home's clock)
 NEXT=$(cat "$XDG_DATA_HOME/cabby/shared/cablife/next" 2>/dev/null)
 [ "$NEXT" = "Tomorrow 4pm · Lesson with Ada" ] || fail "the next event shared: '$NEXT'"

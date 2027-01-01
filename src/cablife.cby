@@ -65,6 +65,7 @@ object life : gui.window {
 	double WeekScroll = 7.0 * 48.0
 	// an event's card: what's typed, the field the keys go to
 	bool Editing
+	int Viewing = -1         // an event clicked: shown on a card of its own (what, when, where...), Edit to change it
 	bool IsNew
 	event Draft
 	list str Typed
@@ -1109,6 +1110,8 @@ object life : gui.window {
 		}
 		if Editing {
 			draw_card
+		} else if Viewing >= 0 && Viewing < Events.length {
+			draw_view
 		}
 		if Sheet == "people" {
 			draw_people
@@ -1903,6 +1906,134 @@ object life : gui.window {
 	// its reminder, in words: a whole day's, from 9am
 	str remind_words {
 		return all_day ? events.remind_words_all_day(Draft.Remind) : events.remind_words(Draft.Remind)
+	}
+
+	// ---- an event, shown: what, when, how it repeats, its reminder, its
+	// calendar, whose, where, its notes; Edit opens its card, Close (or
+	// outside, or Escape) shuts it
+
+	void click_view const str &What {
+		if What == "view edit" {
+			int I = Viewing
+			Viewing = -1
+			edit_event I
+		} else if What == "view close" || What == "outside" {
+			Viewing = -1
+		}
+	}
+
+	// (when it is, in words: "Saturday 2 January 2027 · 9am – 10am")
+	str view_when const event &E {
+		date D = events.day E.Day
+		str Day = D.format "dddd d mmmm yyyy"
+		if E.Long > 1 {
+			date Last = D + (long)(E.Long - 1)
+			str Span = D.format("ddd d mmm") + " – " + Last.format("ddd d mmm yyyy")
+			if E.Starts.length > 0 {
+				return Span + " · from " + events.shown_time(E.Starts, Clock24) + (E.Ends.length > 0 ? ", until " + events.shown_time(E.Ends, Clock24) : "")
+			}
+			return Span + " (whole days)"
+		}
+		if E.Starts.length == 0 {
+			return Day + (E.Kind == "day" ? "" : " (all day)")
+		}
+		return Day + " · " + events.shown_time(E.Starts, Clock24) + (E.Ends.length > 0 ? " – " + events.shown_time(E.Ends, Clock24) : "")
+	}
+
+	// (a line of it: its label, then what it says, wrapped)
+	double view_line double X, double Y, double W, const str &Label, const str &Says {
+		C.set_font sans(13)
+		C.set_color SUBTEXT
+		C.write X, Y, Label
+		C.set_font sans(15)
+		C.set_color TEXT
+		return para(X, Y + 20.0 * big, W, Says, 21.0 * big) + 12.0 * big
+	}
+
+	void draw_view {
+		event E = Events[Viewing].copy
+		double W = (double)C.width
+		double H = (double)C.height
+		C.set_color "#00000070"
+		C.fill_rectangle 0.0, 0.0, W, H
+		zone_add 0.0, 0.0, W, H, "outside", 0, ""
+		double Cw = W - 16.0 < 520.0 ? W - 16.0 : 520.0
+		double In = 24.0
+		double Iw = Cw - 48.0
+		// (drawn once to be measured, off the window, then where it goes)
+		double Tall = draw_view_at E, -10000.0, 0.0, Cw, In - 10000.0, Iw
+		double X = (W - Cw) / 2.0
+		double Y = (H - Tall) / 2.0
+		Y = Y < 12.0 ? 12.0 : Y
+		look.card_at C, X, Y, Cw, Tall
+		zone_add X, Y, Cw, Tall, "view card", 0, ""
+		draw_view_at E, X, Y, Cw, X + In, Iw
+	}
+
+	// its insides at X, Y; how tall it is
+	double draw_view_at const event &E, double X, double Y, double Cw, double In, double Iw {
+		double At = Y + 24.0
+		// (its color, a bar beside its title)
+		int I = Viewing
+		C.set_color color_for(I)
+		C.fill_round_rectangle In, At, 6.0, 26.0 * big, 3.0
+		C.set_font bold(20)
+		C.set_color TEXT
+		str Title = E.Title.length > 0 ? E.Title.copy : "(no title)"
+		At = para(In + 18.0, At, Iw - 18.0, Title, 26.0 * big) + 6.0
+		C.set_font sans(15)
+		C.set_color ACCENT
+		At = para(In + 18.0, At, Iw - 18.0, view_when(E), 21.0 * big) + 18.0 * big
+		if E.Kind == "day" {
+			At = view_line In, At, Iw, "What it is", "A special day"
+		} else if E.Kind == "free" {
+			At = view_line In, At, Iw, "What it is", "In the background (you're free)"
+		}
+		if E.Repeats.length > 0 {
+			str Rep = events.repeat_words E.Repeats
+			Rep = Rep + (events.is_day(E.Until) ? ", until " + events.day(E.Until).format("ddd d mmmm yyyy") : ", forever")
+			At = view_line In, At, Iw, "Repeats", Rep
+		}
+		if E.Remind >= 0 {
+			bool Whole = E.Kind == "day" || E.Starts.length == 0
+			str Rem = Whole ? events.remind_words_all_day(E.Remind) : events.remind_words(E.Remind)
+			At = view_line In, At, Iw, E.Alarm ? "Reminder (an alarm)" : "Reminder", Rem
+		} else if E.Alarm {
+			At = view_line In, At, Iw, "Alarm", "As it starts"
+		}
+		At = view_line In, At, Iw, "Calendar", E.Calendar
+		if People.length > 1 {
+			list str Names
+			for P in events.persons E {
+				int K = person_at P
+				if K >= 0 {
+					Names.add People[K].Name + (People[K].Id == Me ? " (you)" : "")
+				}
+			}
+			if Names.length > 0 {
+				At = view_line In, At, Iw, "Whose", Names.join(", ")
+			}
+		}
+		if E.Place.length > 0 {
+			At = view_line In, At, Iw, "Where", E.Place
+		}
+		if E.Notes.length > 0 {
+			At = view_line In, At, Iw, "Notes", E.Notes
+		}
+		// Close and Edit
+		At += 6.0
+		double Bh = 40.0 * big
+		C.set_font bold(15)
+		double EditW = C.text_width("Edit") + 48.0
+		C.set_font sans(15)
+		double CloseW = C.text_width("Close") + 40.0
+		double Bx = In + Iw - EditW
+		look.button C, Bx, At, EditW, "Edit", ACCENT, ON_ACCENT
+		zone_add Bx, At, EditW, Bh, "view edit", 0, ""
+		look.button C, Bx - 10.0 - CloseW, At, CloseW, "Close", "@button", TEXT
+		zone_add Bx - 10.0 - CloseW, At, CloseW, Bh, "view close", 0, ""
+		At += Bh + 20.0
+		return At - Y
 	}
 
 	void draw_card {
@@ -3097,6 +3228,11 @@ object life : gui.window {
 			C.redraw
 			return
 		}
+		if Viewing >= 0 {
+			click_view What
+			C.redraw
+			return
+		}
 		if What != "add" && Adding {
 			Adding = false
 		}
@@ -3129,7 +3265,10 @@ object life : gui.window {
 				new_event Day, events.time_text(N * 60)
 			}
 		} else if What == "event" {
-			edit_event N
+			Viewing = N
+			if Tells {
+				println "viewing", Events[N].Title
+			}
 		} else if What == "calendar" {
 			Calendars[N].Shown = !Calendars[N].Shown
 			life_keep_calendars Calendars
@@ -3355,6 +3494,15 @@ object life : gui.window {
 		}
 		if Editing {
 			typed_in_card K
+			C.redraw
+			return
+		}
+		if Viewing >= 0 {
+			if K == "escape" {
+				Viewing = -1
+			} else if K == "enter" || K == "e" || K == "ctrl+e" {
+				click_view "view edit"
+			}
 			C.redraw
 			return
 		}
