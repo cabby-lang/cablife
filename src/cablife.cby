@@ -84,6 +84,9 @@ object life : gui.window {
 	double CardRoom
 	double CardTall
 	bool CardToField         // the field the keys go to, scrolled into sight when next drawn
+	double SheetScroll       // the people card's middle, scrolled (a phone's too short for it)
+	double SheetTall         // (how tall its middle was, last drawn)
+	double SheetH            // (the window's height it was drawn for: a phone's keyboard shows, the field's brought into sight)
 	int CardH                // (the window's height, last drawn: a phone's keyboard come or gone)
 	double FieldTop          // (that field, where it was last drawn)
 	double FieldBottom
@@ -235,6 +238,12 @@ object life : gui.window {
 				CardScroll -= Dy
 				C.redraw
 			}
+			return
+		}
+		// (the people card's middle scrolled)
+		if Sheet == "people" && Pop.length == 0 {
+			SheetScroll -= Dy
+			C.redraw
 			return
 		}
 		if Editing || Sheet.length > 0 || Pop.length > 0 || AlarmId.length > 0 {
@@ -2646,6 +2655,7 @@ object life : gui.window {
 
 	void open_people {
 		Sheet = "people"
+		SheetScroll = 0.0
 		SheetProblem = ""
 		Field = F_NAME
 		Fresh = false
@@ -2675,6 +2685,20 @@ object life : gui.window {
 		C.set_color TEXT
 		C.write In, At, "People"
 		At += 36.0 * big
+		// (its middle, under its title and above Done, scrolled when it's
+		// taller than there's room for: a phone's)
+		double Top = At - 4.0
+		double Bottom = Y + Ch - 56.0 - 12.0 - (SheetProblem.length > 0 || Syncing ? 28.0 : 0.0)
+		double Room = Bottom - Top
+		double Most = SheetTall - Room
+		Most = Most < 0.0 ? 0.0 : Most
+		SheetScroll = SheetScroll > Most ? Most : (SheetScroll < 0.0 ? 0.0 : SheetScroll)
+		C.clip X, Top, Cw, Room
+		ClipTop = Top
+		ClipBottom = Bottom
+		FieldTop = -1.0
+		FieldBottom = -1.0
+		At = Top + 4.0 - SheetScroll
 		field In, At, Iw, "Your name", F_NAME, "Thomas"
 		At += 64.0 * big
 		// your color
@@ -2683,18 +2707,26 @@ object life : gui.window {
 		C.write In, At, "Your color"
 		int Mine = person_at Me
 		list str Colors = events.person_colors
+		// (a row of four under four, where eight don't fit: a phone's)
+		double Step = 40.0 * big
+		int PerRow = Iw >= (double)Colors.length * Step ? (int)Colors.length : 4
+		double Dy = At + 18.0 + 18.0 * big
 		for i in Colors.length {
-			double Dx = In + 18.0 + (double)i * 40.0
+			int Col = (int)i % PerRow
+			if i > 0 && Col == 0 {
+				Dy += Step + 4.0
+			}
+			double Dx = In + 18.0 * big + (double)Col * Step
 			C.set_color Colors[i]
-			C.fill_circle Dx, At + 36.0, 14.0
+			C.fill_circle Dx, Dy, 14.0 * big
 			if Mine >= 0 && People[Mine].Color == Colors[i] {
 				C.set_color TEXT
 				C.set_line_width 2.5
-				C.circle Dx, At + 36.0, 18.0
+				C.circle Dx, Dy, 18.0 * big
 			}
-			zone_add Dx - 18.0, At + 18.0, 36.0, 36.0, "color", (int)i, ""
+			zone_add Dx - 18.0 * big, Dy - 18.0 * big, 36.0 * big, 36.0 * big, "color", (int)i, ""
 		}
-		At += 72.0 * big
+		At = Dy + 18.0 * big + 20.0
 		// the household: who's in it (each shown here or not)
 		C.set_font bold(13)
 		C.set_color TEXT
@@ -2819,6 +2851,25 @@ object life : gui.window {
 				At += 52.0
 			}
 		}
+		SheetTall = At + SheetScroll - Top
+		C.unclip
+		ClipTop = -1.0e9
+		ClipBottom = 1.0e9
+		// (a mark at its foot, when there's more below)
+		if SheetScroll < SheetTall - Room - 1.0 {
+			C.set_color SUBTEXT
+			C.set_line_width 2.0
+			C.path X + Cw / 2.0 - 9.0, Bottom - 2.0, 1.5, "M1 1l5 5 5-5"
+		}
+		// (the field the keys go to, in sight: as a phone's keyboard comes
+		// up, or it's clicked)
+		if SheetH != (double)C.height {
+			SheetH = (double)C.height
+			if FieldTop > -1.0 && FieldBottom > Bottom - 8.0 {
+				SheetScroll += FieldBottom - Bottom + 8.0
+				C.redraw
+			}
+		}
 		if SheetProblem.length > 0 || Syncing {
 			C.set_font sans(12)
 			C.set_color Syncing ? SUBTEXT.copy : "@danger"
@@ -2846,6 +2897,7 @@ object life : gui.window {
 		} else if What == "field" {
 			Field = N
 			Fresh = true
+			SheetH = -1.0
 		} else if What == "color" {
 			int P = person_at Me
 			list str Colors = events.person_colors
@@ -3165,6 +3217,11 @@ object life : gui.window {
 
 	void wheeled {
 		double Steps = C.wheel_steps
+		if Sheet == "people" {
+			SheetScroll -= Steps * 48.0
+			C.redraw
+			return
+		}
 		if Editing {
 			if Picking.length > 0 {
 				int Col = pick_col_at((double)C.mouse_x)
