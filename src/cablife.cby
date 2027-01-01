@@ -1430,7 +1430,8 @@ object life : gui.window {
 			date D = M + (long)i
 			int N = (int)holidays_on(D).length
 			for H2 in on_day D {
-				if H2.From < 0 {
+				// (in the background: right through the hours, not up here)
+				if H2.From < 0 && Events[H2.Event].Kind != "free" {
 					N++
 				}
 			}
@@ -1465,22 +1466,13 @@ object life : gui.window {
 			}
 			for H2 in on_day D {
 				int I = H2.Event
-				if H2.From >= 0 {
+				if H2.From >= 0 || Events[I].Kind == "free" {
 					continue
 				}
 				str Col = color_for I
-				if Events[I].Kind == "free" {
-					C.set_color Col + "30"
-					C.fill_round_rectangle Cx + 2.0, Ay, Cw - 4.0, Band - 2.0, 5.0
-					C.set_color Col
-					C.set_line_width 1.0
-					C.round_rectangle Cx + 2.5, Ay + 0.5, Cw - 5.0, Band - 3.0, 5.0
-					C.set_color TEXT
-				} else {
-					C.set_color Col
-					C.fill_round_rectangle Cx + 2.0, Ay, Cw - 4.0, Band - 2.0, 5.0
-					C.set_color "#11111b"
-				}
+				C.set_color Col
+				C.fill_round_rectangle Cx + 2.0, Ay, Cw - 4.0, Band - 2.0, 5.0
+				C.set_color "#11111b"
 				C.set_font sans(11)
 				str Fitted = look.fitted C, Events[I].Title, Cw - 14.0
 				C.write Cx + 8.0, Ay + 3.0, Fitted
@@ -1534,9 +1526,63 @@ object life : gui.window {
 				C.fill_rectangle Cx, Ny - 1.0, Cw, 2.0
 				C.fill_circle Cx, Ny, 4.0
 			}
-			for H2 in on_day D {
+			// in the background (a visit, a trip): right through its hours,
+			// a wash and a stripe down the day's edge, from when it starts
+			// to when it ends, the days between whole; a stripe each, side
+			// by side, if there are more than one
+			list happening Today2 = on_day D
+			list int BgFrom
+			list int BgTo
+			list double BgNamed
+			for H2 in Today2 {
 				int I = H2.Event
-				if H2.From < 0 {
+				if Events[I].Kind != "free" {
+					continue
+				}
+				int S = H2.From < 0 ? 0 : H2.From
+				int En = H2.From < 0 ? 1440 : H2.To
+				double Stripe = Cx + 2.0 + 6.0 * (double)BgFrom.length
+				BgFrom.add S
+				BgTo.add En
+				double By = Gy + HOUR * (double)S / 60.0 - WeekScroll
+				double Bh = HOUR * (double)(En - S) / 60.0
+				str Col = color_for I
+				C.set_color Col + "22"
+				C.fill_rectangle Stripe, By, Cx + Cw - 1.0 - Stripe, Bh
+				C.set_color Col
+				C.fill_rectangle Stripe, By, 4.0, Bh
+				// (its name at its top, or at the grid's, scrolled past; under
+				// another's, where they'd meet)
+				double Ty = By < Gy ? Gy : By
+				bool Moved = true
+				while Moved {
+					Moved = false
+					for Ly in BgNamed {
+						if Ty > Ly - 16.0 && Ty < Ly + 16.0 {
+							Ty = Ly + 16.0
+							Moved = true
+						}
+					}
+				}
+				BgNamed.add Ty
+				if Ty + 16.0 < By + Bh && Ty < Gy + Gh {
+					C.set_font sans(11)
+					C.set_color SUBTEXT
+					str Named = look.fitted C, Events[I].Title, Cx + Cw - Stripe - 14.0
+					C.write Stripe + 8.0, Ty + 3.0, Named
+					// (clicked, there or on its stripe: the event; the rest of
+					// its hours stay the day's, a double click a new event)
+					zone_add Stripe, Ty, Cx + Cw - Stripe - 2.0, 18.0, "event", I, events.day_text(D)
+				}
+				double Zt = By < Gy ? Gy : By
+				double Zb = By + Bh > Gy + Gh ? Gy + Gh : By + Bh
+				if Zb > Zt {
+					zone_add Stripe, Zt, 6.0, Zb - Zt, "event", I, events.day_text(D)
+				}
+			}
+			for H2 in Today2 {
+				int I = H2.Event
+				if H2.From < 0 || Events[I].Kind == "free" {
 					continue
 				}
 				int S = H2.From
@@ -1544,27 +1590,37 @@ object life : gui.window {
 				double By = Gy + HOUR * (double)S / 60.0 - WeekScroll
 				double Bh = HOUR * (double)(En - S) / 60.0
 				Bh = Bh < 22.0 ? 22.0 : Bh
+				// (beside the stripes of what's in the background then, its
+				// own line kept)
+				double In = 0.0
+				for b in BgFrom.length {
+					if BgFrom[b] < En && BgTo[b] > S {
+						In = 6.0 * (double)(b + 1) + 2.0
+					}
+				}
+				double Ex = Cx + 3.0 + In
+				double Ew = Cw - 6.0 - In
 				str Col = color_for I
 				C.set_color Col + "40"
-				C.fill_round_rectangle Cx + 3.0, By + 1.0, Cw - 6.0, Bh - 2.0, 6.0
+				C.fill_round_rectangle Ex, By + 1.0, Ew, Bh - 2.0, 6.0
 				C.set_color Col
-				C.fill_round_rectangle Cx + 3.0, By + 1.0, 4.0, Bh - 2.0, 2.0
+				C.fill_round_rectangle Ex, By + 1.0, 4.0, Bh - 2.0, 2.0
 				C.set_font bold(11)
 				C.set_color TEXT
-				str Fitted = look.fitted C, Events[I].Title, Cw - 20.0
-				C.write Cx + 12.0, By + 4.0, Fitted
+				str Fitted = look.fitted C, Events[I].Title, Ew - 14.0
+				C.write Ex + 9.0, By + 4.0, Fitted
 				if Bh > 36.0 {
 					C.set_font sans(11)
 					C.set_color SUBTEXT
 					str When = events.when_words Events[I], S, En, Clock24
-					str Fw = look.fitted C, When, Cw - 20.0
-					C.write Cx + 12.0, By + 20.0, Fw
+					str Fw = look.fitted C, When, Ew - 14.0
+					C.write Ex + 9.0, By + 20.0, Fw
 				}
 				// (only where it shows, as the hours)
 				double Zt = By < Gy ? Gy : By
 				double Zb = By + Bh > Gy + Gh ? Gy + Gh : By + Bh
 				if Zb > Zt {
-					zone_add Cx + 3.0, Zt, Cw - 6.0, Zb - Zt, "event", I, events.day_text(D)
+					zone_add Ex, Zt, Ew, Zb - Zt, "event", I, events.day_text(D)
 				}
 			}
 		}
