@@ -1893,7 +1893,7 @@ object life : gui.window {
 			At += 74.0 * big
 		}
 		// whose (with a household): one person's, or several's (each
-		// tapped on or off), shared or only theirs
+		// tapped on or off), shared or private
 		if People.length > 1 || shared {
 			C.set_font sans(13)
 			C.set_color SUBTEXT
@@ -1932,12 +1932,26 @@ object life : gui.window {
 			}
 			At = Wy + Wh + 14.0
 			if shared {
+				// (kept in one's own account, not the household's: only
+				// they see it, on each of their own)
 				look.switch C, In, At + 2.0, Draft.Private
 				C.set_font sans(15)
 				C.set_color Draft.Private ? ACCENT : TEXT
-				C.write In + 50.0, At, "Only theirs (not the household's)"
-				zone_add In, At - 6.0, Iw, 34.0 * big, "private", 0, ""
-				At += 40.0 * big
+				C.write In + 50.0, At, "Private"
+				C.set_font sans(13)
+				C.set_color SUBTEXT
+				// (on one line where it fits, else two: never cut short)
+				str Says = "Only you see it, not the household"
+				double Lines = 1.0
+				if C.text_width(Says) <= Iw - 50.0 {
+					C.write In + 50.0, At + 21.0 * big, Says
+				} else {
+					C.write In + 50.0, At + 21.0 * big, "Only you see it,"
+					C.write In + 50.0, At + 38.0 * big, "not the household"
+					Lines = 2.0
+				}
+				zone_add In, At - 6.0, Iw, (31.0 + 17.0 * Lines) * big, "private", 0, ""
+				At += (37.0 + 17.0 * Lines) * big
 			}
 			At += 8.0
 		}
