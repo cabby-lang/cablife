@@ -765,10 +765,16 @@ object life : gui.window {
 		str Base = Id.ends_with("+snooze") ? Id[0 to Id.length - 8] : Id.copy
 		long At = Base.find "@"
 		str EventId = At > 0 ? Base[0 to At - 1] : Base.copy
+		str Day = At > 0 ? Base[At + 1 to] : ""
 		AlarmTitle = "Alarm"
 		for E in Events {
 			if E.Id == EventId {
-				AlarmTitle = E.Title + (E.Starts.length > 0 ? " · " + events.shown_time(E.Starts, Clock24) : "")
+				// (when it is, from now: "Tomorrow, 11am", "In an hour (9am)")
+				date D = events.is_day(Day) ? events.day(Day) : dates.today
+				date_time Now = dates.now
+				int Starts = E.Starts.length > 0 ? events.minutes(E.Starts) : 9 * 60
+				long Until = (D - Now.date) * 1440L + (long)Starts - (long)(Now.hour * 60 + Now.minute)
+				AlarmTitle = E.Title + " · " + remind.how_soon(E, D, Now.date, Until, Clock24)
 			}
 		}
 		Editing = false
