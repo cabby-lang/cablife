@@ -144,14 +144,14 @@ run "key n; wait 50; $(keys 'Practice') key ctrl+d; wait 50; key down; $PICK7PM 
 ALARM=$(grep -l '^title Practice' "$XDG_DATA_HOME"/alarms/cablife-*.alarm 2>/dev/null | head -1)
 [ -n "$ALARM" ] || fail "an alarm: kept for the desktop's ringer ($(ls "$XDG_DATA_HOME/alarms" 2>&1))"
 Id=$(sed -n 's/^id //p' "$ALARM")
-CABLIFE_TEST_RINGING="$Id" run "wait 50; $(shot ringing) press 1 600 470; wait 50"
+(CABLIFE_TEST_RINGING="$Id" run "wait 50; $(shot ringing) press 1 600 470; wait 50") || exit 1
 grep -q "^alarm $Id Practice" "$WORK/out" && grep -q "^alarm snoozed$" "$WORK/out" || fail "an alarm ringing: its card, and Snooze"
 ls "$XDG_DATA_HOME"/alarms/ | grep -q '_snooze' || fail "snoozed: set again ($(ls "$XDG_DATA_HOME/alarms"))"
 ok "an alarm: set for its reminder's time, rung (as on a phone), snoozed"
 
 # on a phone, the week: its > (an hour scrolled above the grid took its
 # click), and the menu; a finger drawn up the month, the next month
-CABBY_GUI_PHONE=412x860 run "key w; wait 50; pan 1 0 -300; wait 50; press 1 150 26; wait 50; press 1 360 26; wait 50; key escape; key t; key m; wait 50; pan 1 0 -200; wait 50"
+(CABBY_GUI_PHONE=412x860 run "key w; wait 50; pan 1 0 -300; wait 50; press 1 150 26; wait 50; press 1 360 26; wait 50; key escape; key t; key m; wait 50; pan 1 0 -200; wait 50") || exit 1
 grep -q '^zone forward$' "$WORK/out" && grep -q '^showing ' "$WORK/out" || fail "on a phone: the week's >, the next three days ($(grep -E 'zone|showing' "$WORK/out" | head -5))"
 grep -q '^zone menu$' "$WORK/out" || fail "on a phone: the week's menu"
 grep -q "^showing $(date -d "$(date +%Y-%m-15) +1 month" +%B) " "$WORK/out" || fail "on a phone: a finger drawn up the month: the next"
@@ -160,7 +160,7 @@ ok "on a phone: the week's > and menu (with its hours scrolled), and a swipe to 
 # on a phone with its keyboard up (the window shorter, 412 by 520): the
 # card's middle scrolls (a finger drawn up it), the field typed in comes
 # into sight above the keyboard (Notes, by Tab), and Save stays at its foot
-CABBY_GUI_PHONE=412x520 run "press 1 356 464; wait 80; $(keys 'Gig') pan 1 0 -300; wait 50; $(shot phone-scrolled) key tab; key tab; $(keys 'bring the amp') wait 50; $(shot phone-notes) press 1 340 465; wait 100; $(shot phone-clash) press 1 340 465; wait 100"
+(CABBY_GUI_PHONE=412x520 run "press 1 356 464; wait 80; $(keys 'Gig') pan 1 0 -300; wait 50; $(shot phone-scrolled) key tab; key tab; $(keys 'bring the amp') wait 50; $(shot phone-notes) press 1 340 465; wait 100; $(shot phone-clash) press 1 340 465; wait 100") || exit 1
 grep -q '^saved Gig ' "$WORK/out" || fail "on a phone, with its keyboard: Save at the card's foot ($(grep -E '^zone|^saved' "$WORK/out" | tail -4))"
 grep -q '"title":"Gig".*"notes":"bring the amp"' "$EVENTS" || fail "on a phone, with its keyboard: Notes typed in, scrolled to"
 ok "on a phone, with its keyboard up: the card scrolls, the field typed in in sight, Save at its foot"
@@ -169,7 +169,7 @@ ok "on a phone, with its keyboard up: the card scrolls, the field typed in in si
 # on a phone (a pretend one: CABBY_GUI_PHONE): no side, the week as three
 # days, and a round + for a new event, at the foot (412 by 860: its middle
 # at 356, 804), its card fitting the screen
-CABBY_GUI_PHONE=412x860 run "$(shot phone-month) key w; wait 50; $(shot phone-week) key g; wait 50; $(shot phone-agenda) press 1 356 804; wait 50; $(keys 'Lunch') $(shot phone-card) key enter; wait 100; key enter; wait 100; press 1 360 26; wait 50; $(shot phone-menu) press 1 300 72; wait 50; $(shot phone-people)"
+(CABBY_GUI_PHONE=412x860 run "$(shot phone-month) key w; wait 50; $(shot phone-week) key g; wait 50; $(shot phone-agenda) press 1 356 804; wait 50; $(keys 'Lunch') $(shot phone-card) key enter; wait 100; key enter; wait 100; press 1 360 26; wait 50; $(shot phone-menu) press 1 300 72; wait 50; $(shot phone-people)") || exit 1
 grep -q '^chose menu 0$' "$WORK/out" || fail "on a phone: the menu (at the bar's right), People…"
 grep -q '^saved Lunch' "$WORK/out" || fail "on a phone: the round + for a new event, saved"
 ok "on a phone: no side, three days in the week, a round + for a new event"
